@@ -1,11 +1,9 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { checkGit, getSettings, setWorkspaceRoot, type GitCheck, type Settings } from "$lib/api";
+  import { applyWorkspaceRoot, app, loadApp } from "$lib/stores.svelte";
 
   let { open: paneOpen = $bindable(false) }: { open?: boolean } = $props();
 
-  let settings = $state<Settings | null>(null);
-  let git = $state<GitCheck | null>(null);
   let errorMsg = $state<string | null>(null);
   let loading = $state(false);
 
@@ -17,20 +15,9 @@
     return String(e);
   }
 
-  async function refresh() {
-    try {
-      const [s, g] = await Promise.all([getSettings(), checkGit()]);
-      settings = s;
-      git = g;
-      errorMsg = null;
-    } catch (e) {
-      errorMsg = messageOf(e);
-    }
-  }
-
   $effect(() => {
     if (paneOpen) {
-      void refresh();
+      void loadApp();
     }
   });
 
@@ -39,7 +26,7 @@
     if (typeof selected !== "string" || selected === "") return;
     loading = true;
     try {
-      settings = await setWorkspaceRoot(selected);
+      await applyWorkspaceRoot(selected);
       errorMsg = null;
     } catch (e) {
       errorMsg = messageOf(e);
@@ -58,15 +45,15 @@
 
     <section>
       <h3>Workspace</h3>
-      <p class="path">{settings?.workspace_root ?? "No workspace selected"}</p>
+      <p class="path">{app.settings?.workspace_root ?? "No workspace selected"}</p>
       <button type="button" onclick={chooseFolder} disabled={loading}>Choose folder</button>
     </section>
 
     <section>
       <h3>Git</h3>
-      {#if git?.present}
-        <p>{git.version}</p>
-      {:else if git}
+      {#if app.git?.present}
+        <p>{app.git.version}</p>
+      {:else if app.git}
         <p class="warn">Git not found. Install Git for Windows and restart.</p>
       {:else}
         <p class="muted">Checking Git…</p>

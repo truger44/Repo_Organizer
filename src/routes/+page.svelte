@@ -1,20 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
-  import { checkGit, getSettings, type GitCheck, type Settings } from "$lib/api";
+  import { app, loadApp } from "$lib/stores.svelte";
 
   let settingsOpen = $state(false);
-  let settings = $state<Settings | null>(null);
-  let git = $state<GitCheck | null>(null);
 
-  onMount(async () => {
-    try {
-      const [s, g] = await Promise.all([getSettings(), checkGit()]);
-      settings = s;
-      git = g;
-    } catch {
-      git = { present: false, version: null };
-    }
+  onMount(() => {
+    void loadApp();
   });
 </script>
 
@@ -31,7 +23,7 @@
     </button>
   </header>
 
-  {#if git && !git.present}
+  {#if app.git && !app.git.present}
     <div class="banner" role="alert">
       Git not found. Install Git for Windows and restart.
     </div>
@@ -39,8 +31,8 @@
 
   <main>
     <p class="muted">
-      {#if settings?.workspace_root}
-        Workspace: {settings.workspace_root}
+      {#if app.settings?.workspace_root}
+        Workspace: {app.settings.workspace_root}
       {:else}
         Choose a workspace folder in settings to get started.
       {/if}
@@ -48,9 +40,9 @@
   </main>
 
   <footer>
-    {#if git?.present}
-      Git: {git.version}
-    {:else if git}
+    {#if app.git?.present}
+      Git: {app.git.version}
+    {:else if app.git}
       Git: not found
     {:else}
       Git: …
