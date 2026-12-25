@@ -30,6 +30,13 @@ pub fn new_clone_slot() -> CloneChildSlot {
     Arc::new(Mutex::new(CloneJob::Idle))
 }
 
+/// Serializes in-process `move_repository` calls (same or different ids).
+pub type MoveLock = Arc<tokio::sync::Mutex<()>>;
+
+pub fn new_move_lock() -> MoveLock {
+    Arc::new(tokio::sync::Mutex::new(()))
+}
+
 #[derive(Clone, Serialize)]
 struct CloneProgress {
     repo: String,
@@ -675,13 +682,24 @@ pub async fn move_repository_inner(
     }
 }
 
+pub async fn move_repository_locked(
+    pool: &SqlitePool,
+    lock: &MoveLock,
+    id: &str,
+    category_id: Option<&str>,
+) -> Result<Repository, AppError> {
+    let _guard = lock.lock().await;
+    move_repository_inner(pool, id, category_id).await
+}
+
 #[tauri::command]
 pub async fn move_repository(
     pool: State<'_, SqlitePool>,
+    move_lock: State<'_, MoveLock>,
     id: String,
     category_id: Option<String>,
 ) -> Result<Repository, AppError> {
-    move_repository_inner(&pool, &id, category_id.as_deref()).await
+    move_repository_locked(&pool, &move_lock, &id, category_id.as_deref()).await
 }
 
 #[cfg(test)]
@@ -1237,5 +1255,45 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn move_repository_serializes_overlapping_same_id() {
+        let pool = db::init_in_memory().await;
+        let lock = new_move_lock();
+        let dir = unique_temp_dir("repoorganizer-move-overlap");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let cat = db::create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let src = dir.join("Uncategorized").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("marker.txt"), "x").unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            src.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let (a, b) = tokio::join!(
+            move_repository_locked(&pool, &lock, &repo.id, Some(&cat.id)),
+            move_repository_locked(&pool, &lock, &repo.id, Some(&cat.id)),
+        );
+        assert!(a.is_ok(), "{a:?}");
+        assert!(b.is_ok(), "{b:?}");
+        let dest = dir.join("Tools").join("Hello-World");
+        let updated = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert_eq!(updated.category_id.as_deref(), Some(cat.id.as_str()));
+        assert!(paths::paths_equal(Path::new(&updated.local_path), &dest));
+        assert!(updated.path_exists);
+        assert!(!src.exists());
+        assert!(dest.join("marker.txt").is_file());
     }
 }

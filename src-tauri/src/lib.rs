@@ -20,6 +20,7 @@ pub fn run() {
             let pool = tauri::async_runtime::block_on(db::init(&app_data))?;
             app.manage(pool);
             app.manage(commands::new_clone_slot());
+            app.manage(commands::new_move_lock());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
