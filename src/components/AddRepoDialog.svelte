@@ -5,13 +5,13 @@
   import { app, loadCategories, loadRepositories } from "$lib/stores.svelte";
   import type { CloneProgress } from "$lib/types";
 
-  let { open = $bindable(false) }: { open?: boolean } = $props();
+  let { open = $bindable(false), cloning = $bindable(false) }: { open?: boolean; cloning?: boolean } =
+    $props();
 
   let url = $state("");
   let categoryId = $state("");
   let log = $state("");
   let errorMsg = $state<string | null>(null);
-  let cloning = $state(false);
   let unlisten: UnlistenFn | null = null;
 
   $effect(() => {

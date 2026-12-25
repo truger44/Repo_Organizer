@@ -20,6 +20,7 @@
 
   let settingsOpen = $state(false);
   let addOpen = $state(false);
+  let addCloning = $state(false);
   let moveRepoId = $state<string | null>(null);
   let deleteOpen = $state(false);
 
@@ -47,7 +48,7 @@
       if (app.contextMenu) {
         closeRepoContextMenu();
       } else if (addOpen) {
-        addOpen = false;
+        if (!addCloning) addOpen = false;
       } else if (moveRepoId) {
         moveRepoId = null;
       } else if (deleteOpen) {
@@ -179,7 +180,7 @@
 </div>
 
 <SettingsPane bind:open={settingsOpen} />
-<AddRepoDialog bind:open={addOpen} />
+<AddRepoDialog bind:open={addOpen} bind:cloning={addCloning} />
 <MoveRepoDialog bind:repoId={moveRepoId} />
 <ConfirmDeleteDialog bind:open={deleteOpen} />
 
