@@ -3,6 +3,8 @@ use std::io::BufRead;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use crate::models::GitStatus;
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -81,6 +83,81 @@ pub fn stderr_tail(s: &str, max_chars: usize) -> String {
     t.chars().skip(count - max_chars).collect()
 }
 
+fn parse_ahead_behind(header: &str) -> (u32, u32) {
+    let Some(start) = header.rfind('[') else {
+        return (0, 0);
+    };
+    let inside = header[start + 1..].trim_end_matches(']');
+    let mut ahead = 0u32;
+    let mut behind = 0u32;
+    for part in inside.split(',') {
+        let p = part.trim();
+        if let Some(n) = p.strip_prefix("ahead ") {
+            ahead = n.trim().parse().unwrap_or(0);
+        } else if let Some(n) = p.strip_prefix("behind ") {
+            behind = n.trim().parse().unwrap_or(0);
+        }
+    }
+    (ahead, behind)
+}
+
+/// Map `git status --porcelain=v1 -b` stdout to a badge.
+///
+/// Empty porcelain (no file lines) → clean, unless the branch header has
+/// `[ahead N]` / `[behind M]`. Any file status line → dirty (wins over ahead/behind).
+/// If both ahead and behind with a clean tree, ahead wins.
+pub fn parse_porcelain(output: &str) -> GitStatus {
+    let mut dirty = false;
+    let mut ahead = 0u32;
+    let mut behind = 0u32;
+    for line in output.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("## ") {
+            let (a, b) = parse_ahead_behind(rest);
+            ahead = a;
+            behind = b;
+        } else {
+            dirty = true;
+        }
+    }
+    if dirty {
+        GitStatus::Dirty
+    } else if ahead > 0 {
+        GitStatus::Ahead
+    } else if behind > 0 {
+        GitStatus::Behind
+    } else {
+        GitStatus::Clean
+    }
+}
+
+fn run_porcelain(path: &Path) -> std::io::Result<std::process::Output> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(path)
+        .args(["status", "--porcelain=v1", "-b"]);
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.output()
+}
+
+/// Cheap working-tree badge. Missing `.git` or a failed git invocation → unknown.
+pub fn status_at(path: &Path) -> GitStatus {
+    if !path.join(".git").exists() {
+        return GitStatus::Unknown;
+    }
+    match run_porcelain(path) {
+        Ok(out) if out.status.success() => parse_porcelain(&String::from_utf8_lossy(&out.stdout)),
+        _ => GitStatus::Unknown,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +206,78 @@ mod tests {
     #[test]
     fn stderr_tail_empty_has_fallback() {
         assert_eq!(stderr_tail("  \n", 100), "git clone failed");
+    }
+
+    #[test]
+    fn porcelain_branch_only_is_clean() {
+        assert_eq!(parse_porcelain("## main...origin/main\n"), GitStatus::Clean);
+    }
+
+    #[test]
+    fn porcelain_empty_is_clean() {
+        assert_eq!(parse_porcelain(""), GitStatus::Clean);
+    }
+
+    #[test]
+    fn porcelain_modified_is_dirty() {
+        let s = "## main...origin/main\n M src/lib.rs\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Dirty);
+    }
+
+    #[test]
+    fn porcelain_untracked_is_dirty() {
+        let s = "## main...origin/main\n?? scratch.txt\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Dirty);
+    }
+
+    #[test]
+    fn porcelain_ahead() {
+        let s = "## main...origin/main [ahead 2]\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Ahead);
+    }
+
+    #[test]
+    fn porcelain_behind() {
+        let s = "## main...origin/main [behind 3]\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Behind);
+    }
+
+    #[test]
+    fn porcelain_ahead_and_behind_is_ahead() {
+        let s = "## main...origin/main [ahead 1, behind 2]\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Ahead);
+    }
+
+    #[test]
+    fn porcelain_dirty_wins_over_ahead() {
+        let s = "## main...origin/main [ahead 1]\n M file.txt\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Dirty);
+    }
+
+    #[test]
+    fn porcelain_gone_upstream_is_clean() {
+        let s = "## main...origin/main [gone]\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Clean);
+    }
+
+    #[test]
+    fn porcelain_crlf_ahead() {
+        let s = "## main...origin/main [ahead 4]\r\n";
+        assert_eq!(parse_porcelain(s), GitStatus::Ahead);
+    }
+
+    #[test]
+    fn status_at_missing_git_dir_is_unknown() {
+        let dir = std::env::temp_dir().join(format!(
+            "repoorganizer-git-unknown-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(status_at(&dir), GitStatus::Unknown);
+        assert_eq!(status_at(&dir.join("no-such")), GitStatus::Unknown);
     }
 }

@@ -5,6 +5,10 @@ import {
   listCategories,
   listRepositories,
   moveRepository,
+  gitStatus,
+  openEditor,
+  openFileManager,
+  openRemote,
   openTerminal,
   readReadme,
   removeFromLibrary,
@@ -13,6 +17,7 @@ import {
   setWorkspaceRoot,
   type Category,
   type GitCheck,
+  type GitStatus,
   type Repository,
   type Settings,
 } from "./api";
@@ -31,11 +36,22 @@ export const app = $state({
   readme: null as string | null,
   readmeLoading: false,
   terminalError: null as string | null,
+  actionError: null as string | null,
+  gitStatuses: {} as Record<string, GitStatus>,
   moveError: null as string | null,
   selectMode: false,
   selectedIds: [] as string[],
   deleteError: null as string | null,
+  contextMenu: null as { repoId: string; x: number; y: number } | null,
 });
+
+export function openRepoContextMenu(repoId: string, x: number, y: number): void {
+  app.contextMenu = { repoId, x, y };
+}
+
+export function closeRepoContextMenu(): void {
+  app.contextMenu = null;
+}
 
 function messageOf(e: unknown): string {
   if (e && typeof e === "object" && "message" in e) {
@@ -61,6 +77,20 @@ export async function loadCategories(): Promise<void> {
 
 export async function loadRepositories(): Promise<void> {
   app.repositories = await listRepositories();
+}
+
+const gitStatusInflight = new Set<string>();
+
+export async function loadGitStatus(id: string): Promise<void> {
+  if (gitStatusInflight.has(id)) return;
+  gitStatusInflight.add(id);
+  try {
+    app.gitStatuses[id] = await gitStatus(id);
+  } catch {
+    app.gitStatuses[id] = "unknown";
+  } finally {
+    gitStatusInflight.delete(id);
+  }
 }
 
 export async function loadApp(): Promise<void> {
@@ -114,6 +144,7 @@ export async function applyPreferredTerminal(cmd: string): Promise<Settings> {
 
 export async function openRepoTerminal(id: string): Promise<void> {
   app.terminalError = null;
+  app.actionError = null;
   try {
     await openTerminal(id);
     await loadRepositories().catch(() => {
@@ -122,6 +153,28 @@ export async function openRepoTerminal(id: string): Promise<void> {
   } catch (e) {
     app.terminalError = messageOf(e);
   }
+}
+
+async function runOpener(id: string, fn: (id: string) => Promise<void>): Promise<void> {
+  app.actionError = null;
+  app.terminalError = null;
+  try {
+    await fn(id);
+  } catch (e) {
+    app.actionError = messageOf(e);
+  }
+}
+
+export async function openRepoFileManager(id: string): Promise<void> {
+  await runOpener(id, openFileManager);
+}
+
+export async function openRepoEditor(id: string): Promise<void> {
+  await runOpener(id, openEditor);
+}
+
+export async function openRepoRemote(id: string): Promise<void> {
+  await runOpener(id, openRemote);
 }
 
 function replaceRepo(updated: Repository): void {

@@ -8,6 +8,8 @@ export type GitCheck = {
   version: string | null;
 };
 
+export type GitStatus = "clean" | "dirty" | "ahead" | "behind" | "unknown";
+
 export type AppError = {
   message: string;
   code: string;

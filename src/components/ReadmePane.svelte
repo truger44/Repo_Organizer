@@ -35,6 +35,9 @@
     {#if app.terminalError}
       <p class="warn">{app.terminalError}</p>
     {/if}
+    {#if app.actionError}
+      <p class="warn">{app.actionError}</p>
+    {/if}
   {/if}
   {#if !app.selectedRepoId}
     <p class="empty">Select a repository to preview its README.</p>

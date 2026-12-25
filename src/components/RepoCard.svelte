@@ -1,7 +1,19 @@
 <script lang="ts">
   import { categoryPath } from "$lib/filterRepos";
-  import { app, REPO_DRAG_MIME, setRepoBookmarked, toggleRepoSelected } from "$lib/stores.svelte";
-  import type { Repository } from "$lib/types";
+  import {
+    app,
+    closeRepoContextMenu,
+    loadGitStatus,
+    openRepoContextMenu,
+    openRepoEditor,
+    openRepoFileManager,
+    openRepoRemote,
+    openRepoTerminal,
+    REPO_DRAG_MIME,
+    setRepoBookmarked,
+    toggleRepoSelected,
+  } from "$lib/stores.svelte";
+  import type { GitStatus, Repository } from "$lib/types";
 
   let {
     repo,
@@ -19,8 +31,20 @@
 
   const path = $derived(categoryPath(app.categories, repo.category_id));
   const when = $derived(formatDate(repo.last_modified ?? repo.date_added));
+  const badge = $derived<GitStatus | "missing" | null>(
+    repo.path_exists
+      ? Object.hasOwn(app.gitStatuses, repo.id)
+        ? app.gitStatuses[repo.id]
+        : null
+      : "missing",
+  );
   let pending = $state(false);
   let lastToggleAt = 0;
+  const menu = $derived(app.contextMenu?.repoId === repo.id ? app.contextMenu : null);
+
+  $effect(() => {
+    if (repo.path_exists) void loadGitStatus(repo.id);
+  });
 
   function formatDate(iso: string): string {
     const d = new Date(iso);
@@ -57,10 +81,16 @@
     dt.setData("text/plain", repo.id);
   }
 
-  function openMoveMenu(e: MouseEvent) {
+  function openCardMenu(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
-    onrequestmove();
+    if (app.selectMode) return;
+    openRepoContextMenu(repo.id, e.clientX, e.clientY);
+  }
+
+  function runMenu(fn: () => void) {
+    closeRepoContextMenu();
+    fn();
   }
 
   function onCheck(e: Event) {
@@ -94,7 +124,7 @@
   role="group"
   draggable={!app.selectMode}
   ondragstart={onDragStart}
-  oncontextmenu={openMoveMenu}
+  oncontextmenu={openCardMenu}
 >
   {#if app.selectMode}
     <label class="pick">
@@ -121,11 +151,57 @@
     draggable={!app.selectMode}
     ondragstart={onDragStart}
   >
-    <span class="name">{repo.name}</span>
+    <span class="name-row">
+      <span class="name">{repo.name}</span>
+      {#if badge}
+        <span class={["badge", badge]}>{badge}</span>
+      {/if}
+    </span>
     <span class="meta">{path}</span>
     <span class="meta">{when}</span>
   </button>
 </div>
+
+{#if menu}
+  <div
+    class="menu"
+    style:left="{menu.x}px"
+    style:top="{menu.y}px"
+    role="menu"
+    tabindex="-1"
+    onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.stopPropagation()}
+  >
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!repo.path_exists}
+      onclick={() => runMenu(() => void openRepoTerminal(repo.id))}
+    >
+      Open terminal
+    </button>
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!repo.path_exists}
+      onclick={() => runMenu(() => void openRepoFileManager(repo.id))}
+    >
+      Open in File Explorer
+    </button>
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!repo.path_exists}
+      onclick={() => runMenu(() => void openRepoEditor(repo.id))}
+    >
+      Open in VS Code
+    </button>
+    <button type="button" role="menuitem" onclick={() => runMenu(() => void openRepoRemote(repo.id))}>
+      Open remote
+    </button>
+    <button type="button" role="menuitem" onclick={() => runMenu(onrequestmove)}>Move to category…</button>
+  </div>
+{/if}
 
 <style>
   .card {
@@ -201,8 +277,82 @@
     background: transparent;
   }
 
+  .name-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    width: 100%;
+  }
+
   .name {
     font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .badge {
+    flex: 0 0 auto;
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    border-radius: 999px;
+    padding: 0.05rem 0.4rem;
+    color: var(--bg);
+    background: var(--muted);
+  }
+
+  .badge.clean {
+    background: #4ade80;
+  }
+
+  .badge.dirty {
+    background: #fbbf24;
+  }
+
+  .badge.ahead {
+    background: var(--accent);
+  }
+
+  .badge.behind {
+    background: #fb923c;
+  }
+
+  .badge.missing {
+    background: var(--danger);
+    color: #1a0808;
+  }
+
+  .badge.unknown {
+    background: var(--border);
+    color: var(--muted);
+  }
+
+  .menu {
+    position: fixed;
+    z-index: 40;
+    min-width: 12rem;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .menu button {
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    text-align: left;
+    padding: 0.4em 0.55em;
+  }
+
+  .menu button:hover:not(:disabled) {
+    background: var(--bg-hover);
   }
 
   .meta {

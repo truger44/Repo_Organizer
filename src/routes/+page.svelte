@@ -9,7 +9,14 @@
   import RepoList from "../components/RepoList.svelte";
   import SearchField from "../components/SearchField.svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
-  import { app, enterSelectMode, exitSelectMode, loadApp } from "$lib/stores.svelte";
+  import {
+    app,
+    closeRepoContextMenu,
+    enterSelectMode,
+    exitSelectMode,
+    loadApp,
+    openRepoTerminal,
+  } from "$lib/stores.svelte";
 
   let settingsOpen = $state(false);
   let addOpen = $state(false);
@@ -19,7 +26,79 @@
   onMount(() => {
     void loadApp();
   });
+
+  function isTypingTarget(el: EventTarget | null): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return el.isContentEditable;
+  }
+
+  function dialogOpen(): boolean {
+    return addOpen || deleteOpen || moveRepoId !== null;
+  }
+
+  function onGlobalKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    const typing = isTypingTarget(e.target);
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (e.key === "Escape") {
+      if (app.contextMenu) {
+        closeRepoContextMenu();
+      } else if (addOpen) {
+        addOpen = false;
+      } else if (moveRepoId) {
+        moveRepoId = null;
+      } else if (deleteOpen) {
+        deleteOpen = false;
+      } else if (settingsOpen) {
+        settingsOpen = false;
+      } else if (app.selectMode) {
+        exitSelectMode();
+      } else if (app.selectedRepoId) {
+        app.selectedRepoId = null;
+        app.readme = null;
+      }
+      return;
+    }
+
+    if (mod && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      document.getElementById("repo-search")?.focus();
+      return;
+    }
+
+    if (mod && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      addOpen = true;
+      return;
+    }
+
+    if (e.key === "Delete" && !typing && !dialogOpen()) {
+      e.preventDefault();
+      enterSelectMode();
+      return;
+    }
+
+    if (e.key === "Enter" && !dialogOpen() && !settingsOpen) {
+      const fromSearch =
+        e.target instanceof HTMLElement && e.target.id === "repo-search";
+      if (typing && !fromSearch) return;
+      const id = app.selectedRepoId;
+      if (!id) return;
+      const repo = app.repositories.find((r) => r.id === id);
+      if (!repo?.path_exists) return;
+      e.preventDefault();
+      void openRepoTerminal(id);
+    }
+  }
 </script>
+
+<svelte:window
+  onkeydown={onGlobalKey}
+  onclick={closeRepoContextMenu}
+/>
 
 <div class="app">
   <header>

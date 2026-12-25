@@ -6,6 +6,7 @@
 </script>
 
 <input
+  id="repo-search"
   class="search"
   type="search"
   bind:value

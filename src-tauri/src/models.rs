@@ -12,6 +12,16 @@ pub struct GitCheck {
     pub version: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitStatus {
+    Clean,
+    Dirty,
+    Ahead,
+    Behind,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Category {
     pub id: String,

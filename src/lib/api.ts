@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Category, GitCheck, Repository, Settings } from "./types";
+import type { Category, GitCheck, GitStatus, Repository, Settings } from "./types";
 
-export type { Category, GitCheck, Repository, Settings } from "./types";
+export type { Category, GitCheck, GitStatus, Repository, Settings } from "./types";
 
 export function getSettings(): Promise<Settings> {
   return invoke("get_settings");
@@ -73,6 +73,22 @@ export function readReadme(id: string): Promise<string | null> {
 
 export function openTerminal(id: string): Promise<void> {
   return invoke("open_terminal", { id });
+}
+
+export function gitStatus(id: string): Promise<GitStatus> {
+  return invoke("git_status", { id });
+}
+
+export function openFileManager(id: string): Promise<void> {
+  return invoke("open_file_manager", { id });
+}
+
+export function openEditor(id: string): Promise<void> {
+  return invoke("open_editor", { id });
+}
+
+export function openRemote(id: string): Promise<void> {
+  return invoke("open_remote", { id });
 }
 
 export function recordOpened(id: string): Promise<Repository> {

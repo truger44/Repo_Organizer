@@ -1,6 +1,6 @@
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ExitStatus};
+use std::process::{Child, ChildStderr, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -11,9 +11,10 @@ use crate::db;
 use crate::error::AppError;
 use crate::git;
 use crate::github::{self, RepoRef};
-use crate::models::{Category, GitCheck, Repository, Settings};
+use crate::models::{Category, GitCheck, GitStatus, Repository, Settings};
 use crate::paths;
 use crate::terminal::{self, LaunchSpec};
+use tauri_plugin_opener::OpenerExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -577,6 +578,133 @@ pub async fn open_terminal_inner(
     Ok(())
 }
 
+async fn require_repo_dir(pool: &SqlitePool, id: &str) -> Result<(Repository, PathBuf), AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    let dir = PathBuf::from(&repo.local_path);
+    let exists = dir.is_dir();
+    if exists != repo.path_exists {
+        db::set_path_exists(pool, id, exists).await?;
+    }
+    if !exists {
+        return Err(AppError::new(
+            "missing_path",
+            format!("Repository folder is missing: {}", repo.local_path),
+        ));
+    }
+    Ok((repo, dir))
+}
+
+pub async fn git_status_inner(pool: &SqlitePool, id: &str) -> Result<GitStatus, AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    Ok(git::status_at(Path::new(&repo.local_path)))
+}
+
+#[tauri::command]
+pub async fn git_status(pool: State<'_, SqlitePool>, id: String) -> Result<GitStatus, AppError> {
+    git_status_inner(&pool, &id).await
+}
+
+pub async fn open_file_manager_inner(
+    pool: &SqlitePool,
+    id: &str,
+    reveal: impl Fn(&Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let (_repo, dir) = require_repo_dir(pool, id).await?;
+    reveal(&dir)
+}
+
+#[tauri::command]
+pub async fn open_file_manager(
+    app: tauri::AppHandle,
+    pool: State<'_, SqlitePool>,
+    id: String,
+) -> Result<(), AppError> {
+    open_file_manager_inner(&pool, &id, |p| {
+        app.opener()
+            .reveal_item_in_dir(p)
+            .map_err(|e| AppError::new("IO", e.to_string()))
+    })
+    .await
+}
+
+/// VS Code CLI name used with cwd = repo path and arg `.`.
+pub fn editor_program(lookup: impl Fn(&str) -> bool) -> Result<String, AppError> {
+    if lookup("code") || lookup("code.exe") {
+        Ok("code".into())
+    } else if lookup("code.cmd") {
+        Ok("code.cmd".into())
+    } else {
+        Err(AppError::new(
+            "editor_missing",
+            "VS Code (code) was not found on PATH",
+        ))
+    }
+}
+
+pub fn spawn_editor(program: &str, dir: &Path) -> Result<(), AppError> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg(".");
+    cmd.current_dir(dir);
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.spawn() {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::new(
+            "editor_missing",
+            "VS Code (code) was not found on PATH",
+        )),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub async fn open_editor_inner(
+    pool: &SqlitePool,
+    id: &str,
+    lookup: impl Fn(&str) -> bool,
+    spawn: impl Fn(&str, &Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let (_repo, dir) = require_repo_dir(pool, id).await?;
+    let program = editor_program(lookup)?;
+    spawn(&program, &dir)
+}
+
+#[tauri::command]
+pub async fn open_editor(pool: State<'_, SqlitePool>, id: String) -> Result<(), AppError> {
+    open_editor_inner(&pool, &id, terminal::program_on_path, spawn_editor).await
+}
+
+pub async fn open_remote_inner(
+    pool: &SqlitePool,
+    id: &str,
+    open_url: impl Fn(&str) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    if repo.remote_url.trim().is_empty() {
+        return Err(AppError::new("NO_REMOTE", "Repository has no remote URL"));
+    }
+    open_url(&repo.remote_url)
+}
+
+#[tauri::command]
+pub async fn open_remote(
+    app: tauri::AppHandle,
+    pool: State<'_, SqlitePool>,
+    id: String,
+) -> Result<(), AppError> {
+    open_remote_inner(&pool, &id, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| AppError::new("IO", e.to_string()))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn open_terminal(pool: State<'_, SqlitePool>, id: String) -> Result<(), AppError> {
     #[cfg(not(windows))]
@@ -998,6 +1126,179 @@ mod tests {
         assert_eq!(text.as_deref(), Some("back"));
         let again = db::get_repository(&pool, &repo.id).await.unwrap();
         assert!(again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn git_status_inner_unknown_without_git_dir() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-git-status-unknown");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let st = git_status_inner(&pool, &repo.id).await.unwrap();
+        assert_eq!(st, GitStatus::Unknown);
+    }
+
+    #[test]
+    fn editor_program_missing_is_editor_missing() {
+        let err = editor_program(|_| false).unwrap_err();
+        assert_eq!(err.code, "editor_missing");
+    }
+
+    #[test]
+    fn editor_program_prefers_code() {
+        assert_eq!(editor_program(|n| n == "code").unwrap(), "code");
+        assert_eq!(editor_program(|n| n == "code.exe").unwrap(), "code");
+        assert_eq!(editor_program(|n| n == "code.cmd").unwrap(), "code.cmd");
+    }
+
+    #[tokio::test]
+    async fn open_file_manager_inner_missing_path() {
+        let pool = db::init_in_memory().await;
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Gone",
+            "o",
+            "https://github.com/o/Gone.git",
+            "C:\\this-repoorganizer-path-should-not-exist\\Gone",
+            None,
+        )
+        .await
+        .unwrap();
+        let revealed = std::sync::Mutex::new(false);
+        let err = open_file_manager_inner(&pool, &repo.id, |_| {
+            *revealed.lock().unwrap() = true;
+            Ok(())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "missing_path");
+        assert!(!*revealed.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn open_file_manager_inner_reveals() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-fm");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let revealed = std::sync::Mutex::new(None);
+        open_file_manager_inner(&pool, &repo.id, |p| {
+            *revealed.lock().unwrap() = Some(p.to_path_buf());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(revealed.lock().unwrap().as_deref(), Some(dir.as_path()));
+    }
+
+    #[tokio::test]
+    async fn open_editor_inner_missing_editor() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-editor-miss");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let spawned = std::sync::Mutex::new(false);
+        let err = open_editor_inner(
+            &pool,
+            &repo.id,
+            |_| false,
+            |_, _| {
+                *spawned.lock().unwrap() = true;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "editor_missing");
+        assert!(!*spawned.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn open_editor_inner_spawns_code_dot() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-editor-ok");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let spawned = std::sync::Mutex::new(None);
+        open_editor_inner(
+            &pool,
+            &repo.id,
+            |n| n == "code",
+            |program, path| {
+                *spawned.lock().unwrap() = Some((program.to_string(), path.to_path_buf()));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        let (program, path) = spawned.lock().unwrap().clone().expect("spawned");
+        assert_eq!(program, "code");
+        assert_eq!(path, dir);
+    }
+
+    #[tokio::test]
+    async fn open_remote_inner_opens_url() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-remote");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let opened = std::sync::Mutex::new(None);
+        open_remote_inner(&pool, &repo.id, |url| {
+            *opened.lock().unwrap() = Some(url.to_string());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            opened.lock().unwrap().as_deref(),
+            Some("https://github.com/o/Local.git")
+        );
     }
 
     #[tokio::test]
