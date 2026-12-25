@@ -261,6 +261,7 @@
     flex-direction: column;
     min-height: 0;
     height: 100%;
+    overflow: auto;
     border-right: 1px solid var(--border);
     background: var(--bg);
   }

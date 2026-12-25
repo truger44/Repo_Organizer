@@ -18,6 +18,8 @@
     "allow-reorder-categories",
     "allow-delete-category",
     "allow-add-repository",
-    "allow-cancel-clone"
+    "allow-cancel-clone",
+    "allow-list-repositories",
+    "allow-read-readme"
   ]
 }

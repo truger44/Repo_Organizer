@@ -2,9 +2,12 @@ import {
   checkGit,
   getSettings,
   listCategories,
+  listRepositories,
+  readReadme,
   setWorkspaceRoot,
   type Category,
   type GitCheck,
+  type Repository,
   type Settings,
 } from "./api";
 
@@ -12,9 +15,16 @@ export const app = $state({
   settings: null as Settings | null,
   git: null as GitCheck | null,
   categories: [] as Category[],
+  repositories: [] as Repository[],
   /** `null` is the virtual Uncategorized row. */
   selectedCategoryId: null as string | null,
+  selectedRepoId: null as string | null,
+  searchQuery: "",
+  readme: null as string | null,
+  readmeLoading: false,
 });
+
+let readmeSeq = 0;
 
 export async function loadSettings(): Promise<void> {
   app.settings = await getSettings();
@@ -28,6 +38,10 @@ export async function loadCategories(): Promise<void> {
   app.categories = await listCategories();
 }
 
+export async function loadRepositories(): Promise<void> {
+  app.repositories = await listRepositories();
+}
+
 export async function loadApp(): Promise<void> {
   const settingsP = loadSettings().catch(() => {
     /* settings failure must not invent a GitCheck */
@@ -38,7 +52,30 @@ export async function loadApp(): Promise<void> {
   const catsP = loadCategories().catch(() => {
     /* category list is optional until the pane is used */
   });
-  await Promise.all([settingsP, gitP, catsP]);
+  const reposP = loadRepositories().catch(() => {
+    /* repo list is optional until the pane is used */
+  });
+  await Promise.all([settingsP, gitP, catsP, reposP]);
+}
+
+export async function selectRepository(id: string): Promise<void> {
+  app.selectedRepoId = id;
+  const seq = ++readmeSeq;
+  app.readmeLoading = true;
+  app.readme = null;
+  try {
+    const text = await readReadme(id);
+    if (seq !== readmeSeq) return;
+    app.readme = text;
+    await loadRepositories().catch(() => {
+      /* path_exists refresh is best-effort */
+    });
+  } catch {
+    if (seq !== readmeSeq) return;
+    app.readme = null;
+  } finally {
+    if (seq === readmeSeq) app.readmeLoading = false;
+  }
 }
 
 export async function applyWorkspaceRoot(path: string): Promise<Settings> {

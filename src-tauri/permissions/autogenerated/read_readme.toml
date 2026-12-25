@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-readme"
+description = "Enables the read_readme command without any pre-configured scope."
+commands.allow = ["read_readme"]
+
+[[permission]]
+identifier = "deny-read-readme"
+description = "Denies the read_readme command without any pre-configured scope."
+commands.deny = ["read_readme"]

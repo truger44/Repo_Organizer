@@ -35,6 +35,8 @@ pub fn run() {
             commands::delete_category,
             commands::add_repository,
             commands::cancel_clone,
+            commands::list_repositories,
+            commands::read_readme,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

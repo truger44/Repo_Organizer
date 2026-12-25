@@ -16,6 +16,8 @@ fn main() {
             "delete_category",
             "add_repository",
             "cancel_clone",
+            "list_repositories",
+            "read_readme",
         ])),
     )
     .expect("failed to run tauri-build");

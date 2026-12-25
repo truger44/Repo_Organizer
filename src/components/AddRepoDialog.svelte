@@ -2,7 +2,7 @@
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onDestroy } from "svelte";
   import { addRepository, cancelClone, type Category } from "$lib/api";
-  import { app, loadCategories } from "$lib/stores.svelte";
+  import { app, loadCategories, loadRepositories } from "$lib/stores.svelte";
   import type { CloneProgress } from "$lib/types";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -66,6 +66,7 @@
     await ensureListen();
     try {
       await addRepository(input, categoryId === "" ? null : categoryId);
+      await loadRepositories();
       open = false;
     } catch (e) {
       errorMsg = messageOf(e);

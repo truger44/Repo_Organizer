@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import AddRepoDialog from "../components/AddRepoDialog.svelte";
   import CategoryTree from "../components/CategoryTree.svelte";
+  import ReadmePane from "../components/ReadmePane.svelte";
+  import RepoList from "../components/RepoList.svelte";
+  import SearchField from "../components/SearchField.svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
   import { app, loadApp } from "$lib/stores.svelte";
 
@@ -39,14 +42,14 @@
 
   <div class="body">
     <CategoryTree />
+    <section class="repos" aria-label="Repository list">
+      <div class="search-wrap">
+        <SearchField bind:value={app.searchQuery} />
+      </div>
+      <RepoList />
+    </section>
     <main>
-      <p class="muted">
-        {#if app.settings?.workspace_root}
-          Workspace: {app.settings.workspace_root}
-        {:else}
-          Choose a workspace folder in settings to get started.
-        {/if}
-      </p>
+      <ReadmePane />
     </main>
   </div>
 
@@ -66,9 +69,10 @@
 
 <style>
   .app {
+    height: 100vh;
     min-height: 100vh;
-    display: grid;
-    grid-template-rows: auto auto 1fr auto;
+    display: flex;
+    flex-direction: column;
   }
 
   header {
@@ -102,17 +106,27 @@
 
   .body {
     display: grid;
-    grid-template-columns: minmax(200px, 240px) 1fr;
+    grid-template-columns: minmax(180px, 220px) minmax(220px, 320px) minmax(0, 1fr);
+    flex: 1;
     min-height: 0;
   }
 
-  main {
-    padding: 1.2rem 0.9rem;
+  .repos {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    border-right: 1px solid var(--border);
   }
 
-  .muted {
-    color: var(--muted);
+  .search-wrap {
+    padding: 0.5rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  main {
+    min-width: 0;
+    min-height: 0;
   }
 
   footer {

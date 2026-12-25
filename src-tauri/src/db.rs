@@ -394,6 +394,30 @@ pub async fn get_repository(pool: &SqlitePool, id: &str) -> Result<Repository, A
     .ok_or_else(|| AppError::new("NOT_FOUND", format!("Repository not found: {id}")))
 }
 
+pub async fn list_repositories(pool: &SqlitePool) -> Result<Vec<Repository>, AppError> {
+    let rows = sqlx::query_as::<_, Repository>(&format!(
+        "SELECT {REPO_COLS} FROM repositories ORDER BY name ASC, id ASC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn set_path_exists(pool: &SqlitePool, id: &str, exists: bool) -> Result<(), AppError> {
+    let res = sqlx::query("UPDATE repositories SET path_exists = ? WHERE id = ?")
+        .bind(exists)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::new(
+            "NOT_FOUND",
+            format!("Repository not found: {id}"),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn insert_repository(
     pool: &SqlitePool,
     category_id: Option<&str>,
@@ -681,5 +705,56 @@ mod tests {
             Some("2026-01-01T00:00:00+00:00")
         );
         assert!(!repo.date_added.is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_repositories_returns_inserted() {
+        let pool = init_in_memory().await;
+        insert_repository(
+            &pool,
+            None,
+            "Beta",
+            "o",
+            "https://github.com/o/Beta.git",
+            "C:\\ws\\Beta",
+            None,
+        )
+        .await
+        .unwrap();
+        insert_repository(
+            &pool,
+            None,
+            "Alpha",
+            "o",
+            "https://github.com/o/Alpha.git",
+            "C:\\ws\\Alpha",
+            None,
+        )
+        .await
+        .unwrap();
+        let list = list_repositories(&pool).await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Alpha");
+        assert_eq!(list[1].name, "Beta");
+    }
+
+    #[tokio::test]
+    async fn set_path_exists_flips_flag() {
+        let pool = init_in_memory().await;
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Gone",
+            "o",
+            "https://github.com/o/Gone.git",
+            "C:\\ws\\Gone",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(repo.path_exists);
+        set_path_exists(&pool, &repo.id, false).await.unwrap();
+        let again = get_repository(&pool, &repo.id).await.unwrap();
+        assert!(!again.path_exists);
     }
 }

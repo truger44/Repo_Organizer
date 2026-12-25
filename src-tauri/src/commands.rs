@@ -512,6 +512,44 @@ pub async fn cancel_clone(clone_slot: State<'_, CloneChildSlot>) -> Result<(), A
     request_cancel(&clone_slot)
 }
 
+const README_NAMES: &[&str] = &["README.md", "readme.md", "README.MD", "Readme.md"];
+
+pub fn read_readme_file(dir: &Path) -> Option<String> {
+    if !dir.is_dir() {
+        return None;
+    }
+    for name in README_NAMES {
+        let path = dir.join(name);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            return Some(text);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn list_repositories(pool: State<'_, SqlitePool>) -> Result<Vec<Repository>, AppError> {
+    db::list_repositories(&pool).await
+}
+
+pub async fn read_readme_inner(pool: &SqlitePool, id: &str) -> Result<Option<String>, AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    let dir = PathBuf::from(&repo.local_path);
+    if !dir.is_dir() {
+        db::set_path_exists(pool, id, false).await?;
+        return Ok(None);
+    }
+    Ok(read_readme_file(&dir))
+}
+
+#[tauri::command]
+pub async fn read_readme(
+    pool: State<'_, SqlitePool>,
+    id: String,
+) -> Result<Option<String>, AppError> {
+    read_readme_inner(&pool, &id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +735,68 @@ mod tests {
         reserve_clone(&slot).unwrap();
         let err = reserve_clone(&slot).unwrap_err();
         assert_eq!(err.code, "BUSY");
+    }
+
+    #[test]
+    fn read_readme_file_returns_none_if_dir_missing() {
+        let dir = unique_temp_dir("repoorganizer-readme-missing-dir");
+        let gone = dir.join("no-such-repo");
+        assert!(read_readme_file(&gone).is_none());
+    }
+
+    #[test]
+    fn read_readme_file_reads_readme_md() {
+        let dir = unique_temp_dir("repoorganizer-readme-ok");
+        std::fs::write(dir.join("README.md"), "# Hello\n").unwrap();
+        assert_eq!(read_readme_file(&dir).as_deref(), Some("# Hello\n"));
+    }
+
+    #[test]
+    fn read_readme_file_returns_none_if_no_readme() {
+        let dir = unique_temp_dir("repoorganizer-readme-empty");
+        assert!(read_readme_file(&dir).is_none());
+    }
+
+    #[tokio::test]
+    async fn read_readme_marks_path_missing() {
+        let pool = db::init_in_memory().await;
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Gone",
+            "o",
+            "https://github.com/o/Gone.git",
+            "C:\\this-repoorganizer-path-should-not-exist\\Gone",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(repo.path_exists);
+        let text = read_readme_inner(&pool, &repo.id).await.unwrap();
+        assert!(text.is_none());
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(!again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn read_readme_inner_returns_file() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-readme-cmd");
+        std::fs::write(dir.join("README.md"), "preview").unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "HasReadme",
+            "o",
+            "https://github.com/o/HasReadme.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let text = read_readme_inner(&pool, &repo.id).await.unwrap();
+        assert_eq!(text.as_deref(), Some("preview"));
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(again.path_exists);
     }
 }

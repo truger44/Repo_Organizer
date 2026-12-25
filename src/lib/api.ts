@@ -62,3 +62,11 @@ export function addRepository(
 export function cancelClone(): Promise<void> {
   return invoke("cancel_clone");
 }
+
+export function listRepositories(): Promise<Repository[]> {
+  return invoke("list_repositories");
+}
+
+export function readReadme(id: string): Promise<string | null> {
+  return invoke("read_readme", { id });
+}
