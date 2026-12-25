@@ -3,7 +3,8 @@ use sqlx::SqlitePool;
 use std::path::Path;
 
 use crate::error::AppError;
-use crate::models::Settings;
+use crate::models::{Category, Settings};
+use crate::paths;
 
 pub const KEY_WORKSPACE_ROOT: &str = "workspace_root";
 pub const KEY_PREFERRED_TERMINAL: &str = "preferred_terminal";
@@ -85,6 +86,250 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, AppError> {
     })
 }
 
+const CATEGORY_COLS: &str =
+    "id, parent_id, name, slug, color, icon, sort_order";
+
+pub async fn list_categories(pool: &SqlitePool) -> Result<Vec<Category>, AppError> {
+    let rows = sqlx::query_as::<_, Category>(&format!(
+        "SELECT {CATEGORY_COLS} FROM categories ORDER BY sort_order ASC, name ASC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+pub async fn get_category(pool: &SqlitePool, id: &str) -> Result<Category, AppError> {
+    sqlx::query_as::<_, Category>(&format!(
+        "SELECT {CATEGORY_COLS} FROM categories WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::new("NOT_FOUND", format!("Category not found: {id}")))
+}
+
+async fn parent_chain_len(pool: &SqlitePool, mut parent_id: Option<String>) -> Result<usize, AppError> {
+    let mut n = 0usize;
+    while let Some(id) = parent_id {
+        n += 1;
+        if n > 8 {
+            return Err(AppError::new("depth", "Category hierarchy is too deep"));
+        }
+        let next: Option<Option<String>> =
+            sqlx::query_as("SELECT parent_id FROM categories WHERE id = ?")
+                .bind(&id)
+                .fetch_optional(pool)
+                .await?
+                .map(|(p,)| p);
+        let Some(pid) = next else {
+            return Err(AppError::new("NOT_FOUND", format!("Category not found: {id}")));
+        };
+        parent_id = pid;
+    }
+    Ok(n)
+}
+
+async fn sibling_conflict(
+    pool: &SqlitePool,
+    parent_id: Option<&str>,
+    name: &str,
+    slug: &str,
+    exclude_id: Option<&str>,
+) -> Result<(), AppError> {
+    let siblings = sqlx::query_as::<_, Category>(&format!(
+        "SELECT {CATEGORY_COLS} FROM categories WHERE parent_id IS ?"
+    ))
+    .bind(parent_id)
+    .fetch_all(pool)
+    .await?;
+    for s in siblings {
+        if exclude_id.is_some_and(|id| id == s.id) {
+            continue;
+        }
+        if s.name == name {
+            return Err(AppError::new(
+                "DUPLICATE",
+                format!("A category named '{name}' already exists here"),
+            ));
+        }
+        if s.slug.eq_ignore_ascii_case(slug) {
+            return Err(AppError::new(
+                "DUPLICATE",
+                format!("A category folder '{slug}' already exists here"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn next_sort_order(pool: &SqlitePool, parent_id: Option<&str>) -> Result<i64, AppError> {
+    let max: Option<(i64,)> =
+        sqlx::query_as("SELECT COALESCE(MAX(sort_order), -1) FROM categories WHERE parent_id IS ?")
+            .bind(parent_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(max.map(|t| t.0 + 1).unwrap_or(0))
+}
+
+pub async fn create_category(
+    pool: &SqlitePool,
+    parent_id: Option<&str>,
+    name: &str,
+    color: Option<&str>,
+    icon: Option<&str>,
+) -> Result<Category, AppError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::new("INVALID", "Category name is required"));
+    }
+    if let Some(pid) = parent_id {
+        let _parent = get_category(pool, pid).await?;
+        let depth = parent_chain_len(pool, Some(pid.to_string())).await?;
+        if depth >= 4 {
+            return Err(AppError::new("depth", "Category depth limit is 4"));
+        }
+    }
+    let slug = paths::sanitize_slug(name);
+    if slug.is_empty() {
+        return Err(AppError::new(
+            "INVALID",
+            "Category name is not a valid folder name",
+        ));
+    }
+    sibling_conflict(pool, parent_id, name, &slug, None).await?;
+    let sort_order = next_sort_order(pool, parent_id).await?;
+    let id = crate::models::new_id();
+    sqlx::query(
+        "INSERT INTO categories (id, parent_id, name, slug, color, icon, sort_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(parent_id)
+    .bind(name)
+    .bind(&slug)
+    .bind(color)
+    .bind(icon)
+    .bind(sort_order)
+    .execute(pool)
+    .await?;
+    get_category(pool, &id).await
+}
+
+pub async fn rename_category(
+    pool: &SqlitePool,
+    id: &str,
+    name: &str,
+) -> Result<Category, AppError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::new("INVALID", "Category name is required"));
+    }
+    let existing = get_category(pool, id).await?;
+    let slug = paths::sanitize_slug(name);
+    if slug.is_empty() {
+        return Err(AppError::new(
+            "INVALID",
+            "Category name is not a valid folder name",
+        ));
+    }
+    sibling_conflict(
+        pool,
+        existing.parent_id.as_deref(),
+        name,
+        &slug,
+        Some(id),
+    )
+    .await?;
+    sqlx::query("UPDATE categories SET name = ?, slug = ? WHERE id = ?")
+        .bind(name)
+        .bind(&slug)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    get_category(pool, id).await
+}
+
+pub async fn recolor_category(
+    pool: &SqlitePool,
+    id: &str,
+    color: Option<&str>,
+) -> Result<Category, AppError> {
+    let _ = get_category(pool, id).await?;
+    sqlx::query("UPDATE categories SET color = ? WHERE id = ?")
+        .bind(color)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    get_category(pool, id).await
+}
+
+pub async fn set_category_icon(
+    pool: &SqlitePool,
+    id: &str,
+    icon: Option<&str>,
+) -> Result<Category, AppError> {
+    let _ = get_category(pool, id).await?;
+    sqlx::query("UPDATE categories SET icon = ? WHERE id = ?")
+        .bind(icon)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    get_category(pool, id).await
+}
+
+pub async fn reorder_categories(
+    pool: &SqlitePool,
+    parent_id: Option<&str>,
+    ordered_ids: &[String],
+) -> Result<(), AppError> {
+    for (i, id) in ordered_ids.iter().enumerate() {
+        let cat = get_category(pool, id).await?;
+        if cat.parent_id.as_deref() != parent_id {
+            return Err(AppError::new(
+                "INVALID",
+                "Category is not a child of the given parent",
+            ));
+        }
+        sqlx::query("UPDATE categories SET sort_order = ? WHERE id = ?")
+            .bind(i as i64)
+            .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn delete_category(pool: &SqlitePool, id: &str) -> Result<(), AppError> {
+    let _ = get_category(pool, id).await?;
+    let children: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM categories WHERE parent_id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    if children.0 > 0 {
+        return Err(AppError::new(
+            "NOT_EMPTY",
+            "Category still has child categories",
+        ));
+    }
+    let repos: (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM repositories WHERE category_id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    if repos.0 > 0 {
+        return Err(AppError::new(
+            "NOT_EMPTY",
+            "Category still has repositories",
+        ));
+    }
+    sqlx::query("DELETE FROM categories WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +374,142 @@ mod tests {
         let s = load_settings(&pool).await.unwrap();
         assert_eq!(s.workspace_root.as_deref(), Some("C:\\ws"));
         assert!(dir.join("repoorganizer.db").is_file());
+    }
+
+    #[tokio::test]
+    async fn create_category_sets_slug() {
+        let pool = init_in_memory().await;
+        let c = create_category(&pool, None, "Game Development", None, None)
+            .await
+            .unwrap();
+        assert_eq!(c.name, "Game Development");
+        assert_eq!(c.slug, "Game-Development");
+        assert_eq!(c.parent_id, None);
+        assert_eq!(c.sort_order, 0);
+        let listed = list_categories(&pool).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, c.id);
+    }
+
+    #[tokio::test]
+    async fn create_category_rejects_duplicate_root_names() {
+        let pool = init_in_memory().await;
+        create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let err = create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "DUPLICATE");
+    }
+
+    #[tokio::test]
+    async fn create_category_enforces_depth_4() {
+        let pool = init_in_memory().await;
+        let a = create_category(&pool, None, "L1", None, None)
+            .await
+            .unwrap();
+        let b = create_category(&pool, Some(&a.id), "L2", None, None)
+            .await
+            .unwrap();
+        let c = create_category(&pool, Some(&b.id), "L3", None, None)
+            .await
+            .unwrap();
+        let d = create_category(&pool, Some(&c.id), "L4", None, None)
+            .await
+            .unwrap();
+        let err = create_category(&pool, Some(&d.id), "L5", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "depth");
+    }
+
+    #[tokio::test]
+    async fn rename_category_updates_slug() {
+        let pool = init_in_memory().await;
+        let c = create_category(&pool, None, "Old", None, None)
+            .await
+            .unwrap();
+        let c = rename_category(&pool, &c.id, "New Name").await.unwrap();
+        assert_eq!(c.name, "New Name");
+        assert_eq!(c.slug, "New-Name");
+    }
+
+    #[tokio::test]
+    async fn recolor_and_icon() {
+        let pool = init_in_memory().await;
+        let c = create_category(&pool, None, "A", Some("#ff0000"), Some("folder"))
+            .await
+            .unwrap();
+        assert_eq!(c.color.as_deref(), Some("#ff0000"));
+        assert_eq!(c.icon.as_deref(), Some("folder"));
+        let c = recolor_category(&pool, &c.id, Some("#00ff00"))
+            .await
+            .unwrap();
+        assert_eq!(c.color.as_deref(), Some("#00ff00"));
+        let c = set_category_icon(&pool, &c.id, None).await.unwrap();
+        assert_eq!(c.icon, None);
+    }
+
+    #[tokio::test]
+    async fn reorder_categories_sets_sort_order() {
+        let pool = init_in_memory().await;
+        let a = create_category(&pool, None, "A", None, None)
+            .await
+            .unwrap();
+        let b = create_category(&pool, None, "B", None, None)
+            .await
+            .unwrap();
+        reorder_categories(&pool, None, &[b.id.clone(), a.id.clone()])
+            .await
+            .unwrap();
+        let listed = list_categories(&pool).await.unwrap();
+        assert_eq!(listed[0].id, b.id);
+        assert_eq!(listed[1].id, a.id);
+        assert_eq!(listed[0].sort_order, 0);
+        assert_eq!(listed[1].sort_order, 1);
+    }
+
+    #[tokio::test]
+    async fn delete_category_fails_with_children() {
+        let pool = init_in_memory().await;
+        let a = create_category(&pool, None, "A", None, None)
+            .await
+            .unwrap();
+        create_category(&pool, Some(&a.id), "B", None, None)
+            .await
+            .unwrap();
+        let err = delete_category(&pool, &a.id).await.unwrap_err();
+        assert_eq!(err.code, "NOT_EMPTY");
+    }
+
+    #[tokio::test]
+    async fn delete_category_fails_with_repos() {
+        let pool = init_in_memory().await;
+        let a = create_category(&pool, None, "A", None, None)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO repositories
+             (id, category_id, name, owner, remote_url, local_path, notes, is_bookmarked, date_added)
+             VALUES (?, ?, 'n', 'o', 'u', 'C:\\r', '', 0, 't')",
+        )
+        .bind("repo1")
+        .bind(&a.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let err = delete_category(&pool, &a.id).await.unwrap_err();
+        assert_eq!(err.code, "NOT_EMPTY");
+    }
+
+    #[tokio::test]
+    async fn delete_category_empty_ok() {
+        let pool = init_in_memory().await;
+        let a = create_category(&pool, None, "A", None, None)
+            .await
+            .unwrap();
+        delete_category(&pool, &a.id).await.unwrap();
+        assert!(list_categories(&pool).await.unwrap().is_empty());
     }
 }

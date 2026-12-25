@@ -12,3 +12,13 @@ export type AppError = {
   message: string;
   code: string;
 };
+
+export type Category = {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  slug: string;
+  color: string | null;
+  icon: string | null;
+  sort_order: number;
+};

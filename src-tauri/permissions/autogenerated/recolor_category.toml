@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-recolor-category"
+description = "Enables the recolor_category command without any pre-configured scope."
+commands.allow = ["recolor_category"]
+
+[[permission]]
+identifier = "deny-recolor-category"
+description = "Denies the recolor_category command without any pre-configured scope."
+commands.deny = ["recolor_category"]

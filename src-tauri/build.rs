@@ -7,6 +7,13 @@ fn main() {
             "set_workspace_root",
             "set_preferred_terminal",
             "check_git",
+            "list_categories",
+            "create_category",
+            "rename_category",
+            "recolor_category",
+            "set_category_icon",
+            "reorder_categories",
+            "delete_category",
         ])),
     )
     .expect("failed to run tauri-build");

@@ -9,6 +9,13 @@
     "allow-get-settings",
     "allow-set-workspace-root",
     "allow-set-preferred-terminal",
-    "allow-check-git"
+    "allow-check-git",
+    "allow-list-categories",
+    "allow-create-category",
+    "allow-rename-category",
+    "allow-recolor-category",
+    "allow-set-category-icon",
+    "allow-reorder-categories",
+    "allow-delete-category"
   ]
 }

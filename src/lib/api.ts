@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { GitCheck, Settings } from "./types";
+import type { Category, GitCheck, Settings } from "./types";
 
-export type { GitCheck, Settings } from "./types";
+export type { Category, GitCheck, Settings } from "./types";
 
 export function getSettings(): Promise<Settings> {
   return invoke("get_settings");
@@ -17,4 +17,37 @@ export function setPreferredTerminal(cmd: string): Promise<Settings> {
 
 export function checkGit(): Promise<GitCheck> {
   return invoke("check_git");
+}
+
+export function listCategories(): Promise<Category[]> {
+  return invoke("list_categories");
+}
+
+export function createCategory(
+  parentId: string | null,
+  name: string,
+  color?: string | null,
+  icon?: string | null,
+): Promise<Category> {
+  return invoke("create_category", { parentId, name, color: color ?? null, icon: icon ?? null });
+}
+
+export function renameCategory(id: string, name: string): Promise<Category> {
+  return invoke("rename_category", { id, name });
+}
+
+export function recolorCategory(id: string, color: string | null): Promise<Category> {
+  return invoke("recolor_category", { id, color });
+}
+
+export function setCategoryIcon(id: string, icon: string | null): Promise<Category> {
+  return invoke("set_category_icon", { id, icon });
+}
+
+export function reorderCategories(parentId: string | null, orderedIds: string[]): Promise<void> {
+  return invoke("reorder_categories", { parentId, orderedIds });
+}
+
+export function deleteCategory(id: string): Promise<void> {
+  return invoke("delete_category", { id });
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import CategoryTree from "../components/CategoryTree.svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
   import { app, loadApp } from "$lib/stores.svelte";
 
@@ -29,15 +30,18 @@
     </div>
   {/if}
 
-  <main>
-    <p class="muted">
-      {#if app.settings?.workspace_root}
-        Workspace: {app.settings.workspace_root}
-      {:else}
-        Choose a workspace folder in settings to get started.
-      {/if}
-    </p>
-  </main>
+  <div class="body">
+    <CategoryTree />
+    <main>
+      <p class="muted">
+        {#if app.settings?.workspace_root}
+          Workspace: {app.settings.workspace_root}
+        {:else}
+          Choose a workspace folder in settings to get started.
+        {/if}
+      </p>
+    </main>
+  </div>
 
   <footer>
     {#if app.git?.present}
@@ -83,8 +87,15 @@
     padding: 0.5rem 0.9rem;
   }
 
+  .body {
+    display: grid;
+    grid-template-columns: minmax(200px, 240px) 1fr;
+    min-height: 0;
+  }
+
   main {
     padding: 1.2rem 0.9rem;
+    min-width: 0;
   }
 
   .muted {
