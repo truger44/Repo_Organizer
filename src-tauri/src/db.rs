@@ -1,5 +1,5 @@
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::Path;
 
 use crate::error::AppError;
@@ -134,8 +134,7 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, AppError> {
     })
 }
 
-const CATEGORY_COLS: &str =
-    "id, parent_id, name, slug, color, icon, sort_order";
+const CATEGORY_COLS: &str = "id, parent_id, name, slug, color, icon, sort_order";
 
 pub async fn list_categories(pool: &SqlitePool) -> Result<Vec<Category>, AppError> {
     let rows = sqlx::query_as::<_, Category>(&format!(
@@ -156,7 +155,10 @@ pub async fn get_category(pool: &SqlitePool, id: &str) -> Result<Category, AppEr
     .ok_or_else(|| AppError::new("NOT_FOUND", format!("Category not found: {id}")))
 }
 
-async fn parent_chain_len(pool: &SqlitePool, mut parent_id: Option<String>) -> Result<usize, AppError> {
+async fn parent_chain_len(
+    pool: &SqlitePool,
+    mut parent_id: Option<String>,
+) -> Result<usize, AppError> {
     let mut n = 0usize;
     while let Some(id) = parent_id {
         n += 1;
@@ -170,7 +172,10 @@ async fn parent_chain_len(pool: &SqlitePool, mut parent_id: Option<String>) -> R
                 .await?
                 .map(|(p,)| p);
         let Some(pid) = next else {
-            return Err(AppError::new("NOT_FOUND", format!("Category not found: {id}")));
+            return Err(AppError::new(
+                "NOT_FOUND",
+                format!("Category not found: {id}"),
+            ));
         };
         parent_id = pid;
     }
@@ -283,14 +288,7 @@ pub async fn rename_category(
         ));
     }
     reject_reserved_root(existing.parent_id.as_deref(), &slug)?;
-    sibling_conflict(
-        pool,
-        existing.parent_id.as_deref(),
-        name,
-        &slug,
-        Some(id),
-    )
-    .await?;
+    sibling_conflict(pool, existing.parent_id.as_deref(), name, &slug, Some(id)).await?;
     sqlx::query("UPDATE categories SET name = ?, slug = ? WHERE id = ?")
         .bind(name)
         .bind(&slug)
@@ -353,22 +351,20 @@ pub async fn reorder_categories(
 
 pub async fn delete_category(pool: &SqlitePool, id: &str) -> Result<(), AppError> {
     let _ = get_category(pool, id).await?;
-    let children: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM categories WHERE parent_id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await?;
+    let children: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM categories WHERE parent_id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
     if children.0 > 0 {
         return Err(AppError::new(
             "NOT_EMPTY",
             "Category still has child categories",
         ));
     }
-    let repos: (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM repositories WHERE category_id = ?")
-            .bind(id)
-            .fetch_one(pool)
-            .await?;
+    let repos: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM repositories WHERE category_id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
     if repos.0 > 0 {
         return Err(AppError::new(
             "NOT_EMPTY",
@@ -446,6 +442,22 @@ pub async fn insert_repository(
     .await
     .map_err(map_constraint)?;
     get_repository(pool, &id).await
+}
+
+pub async fn record_opened(pool: &SqlitePool, id: &str) -> Result<Repository, AppError> {
+    let now = crate::models::now_rfc3339();
+    let res = sqlx::query("UPDATE repositories SET last_opened = ? WHERE id = ?")
+        .bind(&now)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::new(
+            "NOT_FOUND",
+            format!("Repository not found: {id}"),
+        ));
+    }
+    get_repository(pool, id).await
 }
 
 #[cfg(test)]
@@ -622,12 +634,8 @@ mod tests {
     #[tokio::test]
     async fn reorder_categories_sets_sort_order() {
         let pool = init_in_memory().await;
-        let a = create_category(&pool, None, "A", None, None)
-            .await
-            .unwrap();
-        let b = create_category(&pool, None, "B", None, None)
-            .await
-            .unwrap();
+        let a = create_category(&pool, None, "A", None, None).await.unwrap();
+        let b = create_category(&pool, None, "B", None, None).await.unwrap();
         reorder_categories(&pool, None, &[b.id.clone(), a.id.clone()])
             .await
             .unwrap();
@@ -641,9 +649,7 @@ mod tests {
     #[tokio::test]
     async fn delete_category_fails_with_children() {
         let pool = init_in_memory().await;
-        let a = create_category(&pool, None, "A", None, None)
-            .await
-            .unwrap();
+        let a = create_category(&pool, None, "A", None, None).await.unwrap();
         create_category(&pool, Some(&a.id), "B", None, None)
             .await
             .unwrap();
@@ -654,9 +660,7 @@ mod tests {
     #[tokio::test]
     async fn delete_category_fails_with_repos() {
         let pool = init_in_memory().await;
-        let a = create_category(&pool, None, "A", None, None)
-            .await
-            .unwrap();
+        let a = create_category(&pool, None, "A", None, None).await.unwrap();
         sqlx::query(
             "INSERT INTO repositories
              (id, category_id, name, owner, remote_url, local_path, notes, is_bookmarked, date_added)
@@ -674,9 +678,7 @@ mod tests {
     #[tokio::test]
     async fn delete_category_empty_ok() {
         let pool = init_in_memory().await;
-        let a = create_category(&pool, None, "A", None, None)
-            .await
-            .unwrap();
+        let a = create_category(&pool, None, "A", None, None).await.unwrap();
         delete_category(&pool, &a.id).await.unwrap();
         assert!(list_categories(&pool).await.unwrap().is_empty());
     }
@@ -756,5 +758,32 @@ mod tests {
         set_path_exists(&pool, &repo.id, false).await.unwrap();
         let again = get_repository(&pool, &repo.id).await.unwrap();
         assert!(!again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn record_opened_sets_timestamp() {
+        let pool = init_in_memory().await;
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Hello",
+            "o",
+            "https://github.com/o/Hello.git",
+            "C:\\ws\\Hello",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(repo.last_opened.is_none());
+        let updated = record_opened(&pool, &repo.id).await.unwrap();
+        assert!(updated.last_opened.is_some());
+        assert!(!updated.last_opened.as_ref().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn record_opened_missing_id() {
+        let pool = init_in_memory().await;
+        let err = record_opened(&pool, "nope").await.unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
     }
 }

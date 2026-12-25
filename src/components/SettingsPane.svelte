@@ -1,11 +1,12 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { applyWorkspaceRoot, app, loadApp } from "$lib/stores.svelte";
+  import { applyPreferredTerminal, applyWorkspaceRoot, app, loadApp } from "$lib/stores.svelte";
 
   let { open: paneOpen = $bindable(false) }: { open?: boolean } = $props();
 
   let errorMsg = $state<string | null>(null);
   let loading = $state(false);
+  let terminalDraft = $state("");
 
   function messageOf(e: unknown): string {
     if (e && typeof e === "object" && "message" in e) {
@@ -17,9 +18,23 @@
 
   $effect(() => {
     if (paneOpen) {
-      void loadApp();
+      void loadApp().then(() => {
+        terminalDraft = app.settings?.preferred_terminal ?? "";
+      });
     }
   });
+
+  async function saveTerminal() {
+    loading = true;
+    try {
+      await applyPreferredTerminal(terminalDraft.trim());
+      errorMsg = null;
+    } catch (e) {
+      errorMsg = messageOf(e);
+    } finally {
+      loading = false;
+    }
+  }
 
   async function chooseFolder() {
     const selected = await open({ directory: true, multiple: false });
@@ -47,6 +62,24 @@
       <h3>Workspace</h3>
       <p class="path">{app.settings?.workspace_root ?? "No workspace selected"}</p>
       <button type="button" onclick={chooseFolder} disabled={loading}>Choose folder</button>
+    </section>
+
+    <section>
+      <h3>Terminal</h3>
+      <p class="hint">
+        Leave empty to auto-pick Windows Terminal, then PowerShell, then cmd. Use the
+        <code>{"{path}"}</code> token for the repo folder (whitespace-separated, no shell). If
+        <code>{"{path}"}</code> is omitted, the app adds <code>-d</code> and sets the working
+        directory.
+      </p>
+      <input
+        id="preferred-terminal"
+        type="text"
+        bind:value={terminalDraft}
+        placeholder={"wt.exe -d {path}"}
+        disabled={loading}
+      />
+      <button type="button" onclick={() => void saveTerminal()} disabled={loading}>Save</button>
     </section>
 
     <section>
@@ -109,6 +142,23 @@
   .path {
     word-break: break-all;
     margin: 0 0 0.6rem;
+  }
+
+  .hint {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin: 0 0 0.5rem;
+  }
+
+  input[type="text"] {
+    width: 100%;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.4em 0.55em;
+    margin-bottom: 0.5rem;
   }
 
   .warn {

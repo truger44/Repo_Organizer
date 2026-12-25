@@ -3,7 +3,9 @@ import {
   getSettings,
   listCategories,
   listRepositories,
+  openTerminal,
   readReadme,
+  setPreferredTerminal,
   setWorkspaceRoot,
   type Category,
   type GitCheck,
@@ -82,4 +84,17 @@ export async function applyWorkspaceRoot(path: string): Promise<Settings> {
   const next = await setWorkspaceRoot(path);
   app.settings = next;
   return next;
+}
+
+export async function applyPreferredTerminal(cmd: string): Promise<Settings> {
+  const next = await setPreferredTerminal(cmd);
+  app.settings = next;
+  return next;
+}
+
+export async function openRepoTerminal(id: string): Promise<void> {
+  await openTerminal(id);
+  await loadRepositories().catch(() => {
+    /* last_opened refresh is best-effort */
+  });
 }

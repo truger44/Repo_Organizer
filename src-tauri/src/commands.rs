@@ -13,6 +13,7 @@ use crate::git;
 use crate::github::{self, RepoRef};
 use crate::models::{Category, GitCheck, Repository, Settings};
 use crate::paths;
+use crate::terminal::{self, LaunchSpec};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -37,9 +38,8 @@ struct CloneProgress {
 
 /// Confirm `path` exists and is a directory; return an absolute path string.
 pub fn resolve_workspace_dir(path: &str) -> Result<String, AppError> {
-    let meta = std::fs::metadata(path).map_err(|_| {
-        AppError::new("NOT_FOUND", format!("Path does not exist: {path}"))
-    })?;
+    let meta = std::fs::metadata(path)
+        .map_err(|_| AppError::new("NOT_FOUND", format!("Path does not exist: {path}")))?;
     if !meta.is_dir() {
         return Err(AppError::new(
             "NOT_A_DIRECTORY",
@@ -273,11 +273,7 @@ fn request_cancel(slot: &CloneChildSlot) -> Result<(), AppError> {
     Ok(())
 }
 
-fn spawn_into_slot(
-    slot: &CloneChildSlot,
-    url: &str,
-    dest: &Path,
-) -> Result<ChildStderr, AppError> {
+fn spawn_into_slot(slot: &CloneChildSlot, url: &str, dest: &Path) -> Result<ChildStderr, AppError> {
     let mut g = lock_slot(slot)?;
     let canceled = match &*g {
         CloneJob::Pending { cancel } => *cancel,
@@ -320,7 +316,9 @@ fn spawn_into_slot(
 
 /// Kill and wait the stored child, then mark the slot idle.
 fn reap_running_child(slot: &CloneChildSlot) {
-    let job = lock_slot(slot).ok().map(|mut g| std::mem::replace(&mut *g, CloneJob::Idle));
+    let job = lock_slot(slot)
+        .ok()
+        .map(|mut g| std::mem::replace(&mut *g, CloneJob::Idle));
     if let Some(CloneJob::Running { mut child, .. }) = job {
         let _ = child.kill();
         let _ = child.wait();
@@ -336,9 +334,7 @@ fn wait_running_child(slot: &CloneChildSlot) -> Result<ExitStatus, AppError> {
         CloneJob::Running { mut child, .. } => child
             .wait()
             .map_err(|e| AppError::new("clone_failed", e.to_string())),
-        CloneJob::Pending { cancel: true } => {
-            Err(AppError::new("clone_failed", "Clone canceled"))
-        }
+        CloneJob::Pending { cancel: true } => Err(AppError::new("clone_failed", "Clone canceled")),
         _ => Err(AppError::new("clone_failed", "Clone process was lost")),
     }
 }
@@ -486,11 +482,7 @@ pub async fn add_repository(
         Ok(Err(e)) => return Err(e),
         Err(e) => {
             reap_running_child(&slot);
-            return Err(recycle_created_dest(
-                &workspace,
-                &dest,
-                &e.to_string(),
-            ));
+            return Err(recycle_created_dest(&workspace, &dest, &e.to_string()));
         }
     }
 
@@ -553,6 +545,62 @@ pub async fn read_readme(
     read_readme_inner(&pool, &id).await
 }
 
+pub async fn open_terminal_inner(
+    pool: &SqlitePool,
+    id: &str,
+    lookup: impl Fn(&str) -> bool,
+    spawn: impl Fn(&LaunchSpec) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    let dir = PathBuf::from(&repo.local_path);
+    let exists = dir.is_dir();
+    if exists != repo.path_exists {
+        db::set_path_exists(pool, id, exists).await?;
+    }
+    if !exists {
+        return Err(AppError::new(
+            "missing_path",
+            format!("Repository folder is missing: {}", repo.local_path),
+        ));
+    }
+    let settings = db::load_settings(pool).await?;
+    let spec = terminal::select_launch(&settings.preferred_terminal, &repo.local_path, lookup)?;
+    spawn(&spec)?;
+    db::record_opened(pool, id).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_terminal(pool: State<'_, SqlitePool>, id: String) -> Result<(), AppError> {
+    #[cfg(not(windows))]
+    {
+        let _ = pool;
+        let _ = id;
+        return Err(AppError::new(
+            "UNSUPPORTED",
+            "Opening a terminal is only implemented on Windows",
+        ));
+    }
+    #[cfg(windows)]
+    {
+        open_terminal_inner(
+            &pool,
+            &id,
+            terminal::program_on_path,
+            terminal::spawn_detached,
+        )
+        .await
+    }
+}
+
+#[tauri::command]
+pub async fn record_opened(
+    pool: State<'_, SqlitePool>,
+    id: String,
+) -> Result<Repository, AppError> {
+    db::record_opened(&pool, &id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -560,7 +608,8 @@ mod tests {
 
     #[test]
     fn resolve_workspace_dir_rejects_missing() {
-        let err = resolve_workspace_dir("C:\\this-path-should-not-exist-repoorganizer").unwrap_err();
+        let err =
+            resolve_workspace_dir("C:\\this-path-should-not-exist-repoorganizer").unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
     }
 
@@ -824,5 +873,100 @@ mod tests {
         assert_eq!(text.as_deref(), Some("back"));
         let again = db::get_repository(&pool, &repo.id).await.unwrap();
         assert!(again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn open_terminal_inner_missing_path() {
+        let pool = db::init_in_memory().await;
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Gone",
+            "o",
+            "https://github.com/o/Gone.git",
+            "C:\\this-repoorganizer-path-should-not-exist\\Gone",
+            None,
+        )
+        .await
+        .unwrap();
+        let spawned = std::sync::Mutex::new(false);
+        let err = open_terminal_inner(
+            &pool,
+            &repo.id,
+            |_| true,
+            |_| {
+                *spawned.lock().unwrap() = true;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "missing_path");
+        assert!(!*spawned.lock().unwrap());
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(!again.path_exists);
+        assert!(again.last_opened.is_none());
+    }
+
+    #[tokio::test]
+    async fn open_terminal_inner_spawns_and_records() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-term");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let spawned = std::sync::Mutex::new(None);
+        open_terminal_inner(
+            &pool,
+            &repo.id,
+            |n| n.eq_ignore_ascii_case("wt"),
+            |spec| {
+                *spawned.lock().unwrap() = Some(spec.clone());
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        let spec = spawned.lock().unwrap().clone().expect("spawned");
+        assert_eq!(spec.program, "wt.exe");
+        assert_eq!(spec.args, vec!["-d", dir.to_str().unwrap()]);
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(again.last_opened.is_some());
+    }
+
+    #[tokio::test]
+    async fn open_terminal_inner_does_not_record_if_spawn_fails() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-open-term-fail");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let err = open_terminal_inner(
+            &pool,
+            &repo.id,
+            |_| false,
+            |_| Err(AppError::new("IO", "spawn failed")),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "IO");
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(again.last_opened.is_none());
     }
 }

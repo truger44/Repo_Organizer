@@ -3,7 +3,11 @@
   import { app } from "$lib/stores.svelte";
   import type { Repository } from "$lib/types";
 
-  let { repo, onclick }: { repo: Repository; onclick: () => void } = $props();
+  let {
+    repo,
+    onclick,
+    ondblclick,
+  }: { repo: Repository; onclick: () => void; ondblclick: () => void } = $props();
 
   const path = $derived(categoryPath(app.categories, repo.category_id));
   const when = $derived(formatDate(repo.last_modified ?? repo.date_added));
@@ -19,6 +23,7 @@
   type="button"
   class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}
   {onclick}
+  {ondblclick}
 >
   <span class="name">{repo.name}</span>
   <span class="meta">{path}</span>

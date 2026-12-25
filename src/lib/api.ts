@@ -70,3 +70,11 @@ export function listRepositories(): Promise<Repository[]> {
 export function readReadme(id: string): Promise<string | null> {
   return invoke("read_readme", { id });
 }
+
+export function openTerminal(id: string): Promise<void> {
+  return invoke("open_terminal", { id });
+}
+
+export function recordOpened(id: string): Promise<Repository> {
+  return invoke("record_opened", { id });
+}

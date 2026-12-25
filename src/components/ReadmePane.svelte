@@ -1,9 +1,34 @@
 <script lang="ts">
   import DOMPurify from "isomorphic-dompurify";
   import { marked } from "marked";
-  import { app } from "$lib/stores.svelte";
+  import { app, openRepoTerminal } from "$lib/stores.svelte";
 
   const html = $derived(app.readme ? sanitize(app.readme) : "");
+  const selected = $derived(app.repositories.find((r) => r.id === app.selectedRepoId) ?? null);
+  let termError = $state<string | null>(null);
+
+  $effect(() => {
+    app.selectedRepoId;
+    termError = null;
+  });
+
+  function messageOf(e: unknown): string {
+    if (e && typeof e === "object" && "message" in e) {
+      const msg = (e as { message: unknown }).message;
+      if (typeof msg === "string") return msg;
+    }
+    return String(e);
+  }
+
+  async function openTerm() {
+    if (!selected) return;
+    termError = null;
+    try {
+      await openRepoTerminal(selected.id);
+    } catch (e) {
+      termError = messageOf(e);
+    }
+  }
 
   function sanitize(md: string): string {
     const raw = marked.parse(md, { async: false }) as string;
@@ -20,6 +45,16 @@
 </script>
 
 <section class="pane" aria-label="README">
+  {#if app.selectedRepoId}
+    <div class="toolbar">
+      <button type="button" onclick={() => void openTerm()} disabled={!selected?.path_exists}>
+        Open Terminal
+      </button>
+    </div>
+    {#if termError}
+      <p class="warn">{termError}</p>
+    {/if}
+  {/if}
   {#if !app.selectedRepoId}
     <p class="empty">Select a repository to preview its README.</p>
   {:else if app.readmeLoading}
@@ -39,6 +74,17 @@
     overflow: auto;
     padding: 1rem 1.15rem 1.5rem;
     background: var(--bg);
+  }
+
+  .toolbar {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .warn {
+    color: var(--danger);
+    margin: 0 0 0.75rem;
   }
 
   .empty {

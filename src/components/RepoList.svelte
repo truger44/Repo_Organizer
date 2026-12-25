@@ -1,7 +1,7 @@
 <script lang="ts">
   import RepoCard from "./RepoCard.svelte";
   import { categoryPath, filterRepos } from "$lib/filterRepos";
-  import { app, selectRepository } from "$lib/stores.svelte";
+  import { app, openRepoTerminal, selectRepository } from "$lib/stores.svelte";
   import type { Category, Repository } from "$lib/types";
 
   const VIRTUALIZE_AT = 60;
@@ -135,7 +135,16 @@
       </button>
     {:else}
       <div class="item" style:min-height="{CARD_H}px" role="listitem">
-        <RepoCard repo={row.repo} onclick={() => void selectRepository(row.repo.id)} />
+        <RepoCard
+          repo={row.repo}
+          onclick={() => void selectRepository(row.repo.id)}
+          ondblclick={() => {
+            if (!row.repo.path_exists) return;
+            void openRepoTerminal(row.repo.id).catch(() => {
+              /* Readme toolbar shows launch errors after selection */
+            });
+          }}
+        />
       </div>
     {/if}
   {/each}

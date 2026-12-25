@@ -5,6 +5,7 @@ mod git;
 mod github;
 mod models;
 mod paths;
+mod terminal;
 
 use tauri::Manager;
 
@@ -37,6 +38,8 @@ pub fn run() {
             commands::cancel_clone,
             commands::list_repositories,
             commands::read_readme,
+            commands::open_terminal,
+            commands::record_opened,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

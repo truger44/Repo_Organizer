@@ -20,6 +20,8 @@
     "allow-add-repository",
     "allow-cancel-clone",
     "allow-list-repositories",
-    "allow-read-readme"
+    "allow-read-readme",
+    "allow-open-terminal",
+    "allow-record-opened"
   ]
 }
