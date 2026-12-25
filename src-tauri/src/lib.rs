@@ -1,6 +1,8 @@
 mod commands;
 mod db;
 mod error;
+#[allow(dead_code)]
+mod github;
 mod models;
 
 use tauri::Manager;
