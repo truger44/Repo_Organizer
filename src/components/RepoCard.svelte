@@ -11,6 +11,8 @@
 
   const path = $derived(categoryPath(app.categories, repo.category_id));
   const when = $derived(formatDate(repo.last_modified ?? repo.date_added));
+  let pending = $state(false);
+  let lastToggleAt = 0;
 
   function formatDate(iso: string): string {
     const d = new Date(iso);
@@ -18,20 +20,34 @@
     return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
 
-  function toggleBookmark(e: MouseEvent) {
+  function swallowStar(e: MouseEvent) {
+    e.preventDefault();
     e.stopPropagation();
-    void setRepoBookmarked(repo.id, !repo.is_bookmarked);
+  }
+
+  function toggleBookmark(e: MouseEvent) {
+    swallowStar(e);
+    if (pending) return;
+    const now = Date.now();
+    if (now - lastToggleAt < 400) return;
+    lastToggleAt = now;
+    pending = true;
+    void setRepoBookmarked(repo.id, !repo.is_bookmarked).finally(() => {
+      pending = false;
+    });
   }
 </script>
 
 <div class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}>
   <button
     type="button"
-    class="star"
+    class={["star", { pending }]}
+    aria-busy={pending}
+    aria-disabled={pending}
     aria-label={repo.is_bookmarked ? "Remove bookmark" : "Bookmark repository"}
     aria-pressed={repo.is_bookmarked}
     onclick={toggleBookmark}
-    ondblclick={(e) => e.stopPropagation()}
+    ondblclick={swallowStar}
   >
     {repo.is_bookmarked ? "★" : "☆"}
   </button>
@@ -74,6 +90,11 @@
     color: var(--muted);
     font-size: 1rem;
     line-height: 1;
+  }
+
+  .star.pending {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .star:hover {

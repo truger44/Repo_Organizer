@@ -124,7 +124,19 @@ function replaceRepo(updated: Repository): void {
   }
 }
 
+const bookmarkInFlight = new Map<string, Promise<void>>();
+
 export async function setRepoBookmarked(id: string, bookmarked: boolean): Promise<void> {
+  const existing = bookmarkInFlight.get(id);
+  if (existing) return existing;
+  const work = persistBookmark(id, bookmarked).finally(() => {
+    if (bookmarkInFlight.get(id) === work) bookmarkInFlight.delete(id);
+  });
+  bookmarkInFlight.set(id, work);
+  return work;
+}
+
+async function persistBookmark(id: string, bookmarked: boolean): Promise<void> {
   const i = app.repositories.findIndex((r) => r.id === id);
   const prev = i >= 0 ? app.repositories[i].is_bookmarked : null;
   if (i >= 0) {
