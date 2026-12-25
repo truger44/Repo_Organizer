@@ -114,6 +114,45 @@ pub async fn category_rel_path(
     Err(AppError::new("depth", "Category hierarchy is too deep"))
 }
 
+/// Single path segment safe to join as a clone folder (not `.` / `..` / separators).
+pub fn is_safe_clone_name(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    if name.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(seg)), None) => seg.as_encoded_bytes() == name.as_bytes(),
+        _ => false,
+    }
+}
+
+/// True when `child` is under `parent` by path prefix, with only normal components after `parent`.
+pub fn is_strict_child(parent: &Path, child: &Path) -> bool {
+    if paths_equal(parent, child) {
+        return false;
+    }
+    let p = parent.to_string_lossy();
+    let c = child.to_string_lossy();
+    #[cfg(windows)]
+    let (p, c) = (p.to_ascii_lowercase(), c.to_ascii_lowercase());
+    #[cfg(not(windows))]
+    let (p, c) = (p.into_owned(), c.into_owned());
+    let rest = c.strip_prefix(&p).and_then(|r| {
+        r.strip_prefix('\\')
+            .or_else(|| r.strip_prefix('/'))
+    });
+    let Some(rest) = rest else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .split(['/', '\\'])
+            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
 pub fn paths_equal(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -159,14 +198,52 @@ pub async fn workspace_dest(
     category_id: Option<&str>,
     repo_name: &str,
 ) -> Result<PathBuf, AppError> {
+    if !is_safe_clone_name(repo_name) {
+        return Err(AppError::new(
+            "INVALID_REPO",
+            format!("Repository name is not a valid clone folder: {repo_name}"),
+        ));
+    }
+    let workspace = workspace.as_ref();
     let rel = category_rel_path(pool, category_id).await?;
-    Ok(workspace.as_ref().join(rel).join(repo_name))
+    let dest = workspace.join(rel).join(repo_name);
+    if !is_strict_child(workspace, &dest) {
+        return Err(AppError::new(
+            "INVALID_REPO",
+            format!("Clone destination is outside the workspace: {}", dest.display()),
+        ));
+    }
+    Ok(dest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db;
+
+    #[test]
+    fn is_safe_clone_name_rejects_dot_dotdot_and_separators() {
+        assert!(is_safe_clone_name("Hello-World"));
+        assert!(is_safe_clone_name("Hello.World"));
+        assert!(!is_safe_clone_name("."));
+        assert!(!is_safe_clone_name(".."));
+        assert!(!is_safe_clone_name("foo/bar"));
+        assert!(!is_safe_clone_name("foo\\bar"));
+        assert!(!is_safe_clone_name(""));
+    }
+
+    #[test]
+    fn is_strict_child_rejects_workspace_and_parent_traversal() {
+        let ws = Path::new("C:\\ws");
+        assert!(is_strict_child(
+            ws,
+            &PathBuf::from("C:\\ws").join("Uncategorized").join("Hello-World")
+        ));
+        assert!(!is_strict_child(ws, ws));
+        assert!(!is_strict_child(ws, Path::new("C:\\ws\\..")));
+        assert!(!is_strict_child(ws, Path::new("C:\\ws\\Uncategorized\\..")));
+        assert!(!is_strict_child(ws, Path::new("C:\\other\\Hello-World")));
+    }
 
     #[test]
     fn sanitize_slug_game_development() {
@@ -228,5 +305,16 @@ mod tests {
                 .join("Uncategorized")
                 .join("Hello-World")
         );
+    }
+
+    #[tokio::test]
+    async fn workspace_dest_rejects_dot_and_dotdot_repo_names() {
+        let pool = db::init_in_memory().await;
+        for name in [".", "..", "foo/bar", "foo\\bar"] {
+            let err = workspace_dest(&pool, Path::new("C:\\ws"), None, name)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "INVALID_REPO", "{name}");
+        }
     }
 }

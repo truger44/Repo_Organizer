@@ -36,6 +36,9 @@ fn is_github_host(host: &str) -> bool {
 }
 
 fn valid_segment(s: &str) -> bool {
+    if s == "." || s == ".." {
+        return false;
+    }
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
@@ -161,12 +164,24 @@ mod tests {
             "owner/repo$",
             "https://github.com/owner/repo/issues",
             "git@gitlab.com:a/b.git",
+            "octocat/.",
+            "octocat/..",
+            "octocat/foo\\bar",
+            "./Hello-World",
         ];
         for input in cases {
             assert!(
                 parse_repo_input(input).is_err(),
                 "expected Err for {input:?}"
             );
+        }
+    }
+
+    #[test]
+    fn parse_repo_input_rejects_dot_and_dotdot_names() {
+        for input in ["octocat/.", "octocat/..", "./repo", "../repo"] {
+            let err = parse_repo_input(input).unwrap_err();
+            assert_eq!(err.code, "INVALID_REPO", "{input}");
         }
     }
 }
