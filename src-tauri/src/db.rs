@@ -479,6 +479,32 @@ pub async fn set_bookmarked(
     get_repository(pool, id).await
 }
 
+pub async fn update_repository_location(
+    pool: &SqlitePool,
+    id: &str,
+    category_id: Option<&str>,
+    local_path: &str,
+    path_exists: bool,
+) -> Result<Repository, AppError> {
+    let res = sqlx::query(
+        "UPDATE repositories SET category_id = ?, local_path = ?, path_exists = ? WHERE id = ?",
+    )
+    .bind(category_id)
+    .bind(local_path)
+    .bind(path_exists)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(map_constraint)?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::new(
+            "NOT_FOUND",
+            format!("Repository not found: {id}"),
+        ));
+    }
+    get_repository(pool, id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,6 +858,46 @@ mod tests {
     async fn set_bookmarked_missing_id() {
         let pool = init_in_memory().await;
         let err = set_bookmarked(&pool, "nope", true).await.unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn update_repository_location_sets_category_and_path() {
+        let pool = init_in_memory().await;
+        let cat = create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            "C:\\ws\\Uncategorized\\Hello-World",
+            None,
+        )
+        .await
+        .unwrap();
+        let updated = update_repository_location(
+            &pool,
+            &repo.id,
+            Some(&cat.id),
+            "C:\\ws\\Tools\\Hello-World",
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.category_id.as_deref(), Some(cat.id.as_str()));
+        assert_eq!(updated.local_path, "C:\\ws\\Tools\\Hello-World");
+        assert!(updated.path_exists);
+    }
+
+    #[tokio::test]
+    async fn update_repository_location_missing_id() {
+        let pool = init_in_memory().await;
+        let err = update_repository_location(&pool, "nope", None, "C:\\ws\\x", false)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
     }
 }

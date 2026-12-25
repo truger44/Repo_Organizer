@@ -3,6 +3,7 @@ import {
   getSettings,
   listCategories,
   listRepositories,
+  moveRepository,
   openTerminal,
   readReadme,
   setBookmarked,
@@ -13,6 +14,8 @@ import {
   type Repository,
   type Settings,
 } from "./api";
+
+export const REPO_DRAG_MIME = "application/x-repoorganizer-repo";
 
 export const app = $state({
   settings: null as Settings | null,
@@ -26,6 +29,7 @@ export const app = $state({
   readme: null as string | null,
   readmeLoading: false,
   terminalError: null as string | null,
+  moveError: null as string | null,
 });
 
 function messageOf(e: unknown): string {
@@ -151,6 +155,21 @@ async function persistBookmark(id: string, bookmarked: boolean): Promise<void> {
         app.repositories[j] = { ...app.repositories[j], is_bookmarked: prev };
       }
     }
+    throw e;
+  }
+}
+
+export async function moveRepoToCategory(
+  id: string,
+  categoryId: string | null,
+): Promise<Repository> {
+  app.moveError = null;
+  try {
+    const updated = await moveRepository(id, categoryId);
+    replaceRepo(updated);
+    return updated;
+  } catch (e) {
+    app.moveError = messageOf(e);
     throw e;
   }
 }

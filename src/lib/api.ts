@@ -82,3 +82,10 @@ export function recordOpened(id: string): Promise<Repository> {
 export function setBookmarked(id: string, bookmarked: boolean): Promise<Repository> {
   return invoke("set_bookmarked", { id, bookmarked });
 }
+
+export function moveRepository(
+  id: string,
+  categoryId: string | null,
+): Promise<Repository> {
+  return invoke("move_repository", { id, categoryId });
+}

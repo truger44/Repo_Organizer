@@ -23,6 +23,7 @@
     "allow-read-readme",
     "allow-open-terminal",
     "allow-record-opened",
-    "allow-set-bookmarked"
+    "allow-set-bookmarked",
+    "allow-move-repository"
   ]
 }

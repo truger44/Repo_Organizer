@@ -41,6 +41,7 @@ pub fn run() {
             commands::open_terminal,
             commands::record_opened,
             commands::set_bookmarked,
+            commands::move_repository,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

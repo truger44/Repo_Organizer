@@ -3,6 +3,7 @@
   import AddRepoDialog from "../components/AddRepoDialog.svelte";
   import BookmarkBar from "../components/BookmarkBar.svelte";
   import CategoryTree from "../components/CategoryTree.svelte";
+  import MoveRepoDialog from "../components/MoveRepoDialog.svelte";
   import ReadmePane from "../components/ReadmePane.svelte";
   import RepoList from "../components/RepoList.svelte";
   import SearchField from "../components/SearchField.svelte";
@@ -11,6 +12,7 @@
 
   let settingsOpen = $state(false);
   let addOpen = $state(false);
+  let moveRepoId = $state<string | null>(null);
 
   onMount(() => {
     void loadApp();
@@ -49,7 +51,7 @@
       <div class="search-wrap">
         <SearchField bind:value={app.searchQuery} />
       </div>
-      <RepoList />
+      <RepoList onrequestmove={(id) => (moveRepoId = id)} />
     </section>
     <main>
       <ReadmePane />
@@ -69,6 +71,7 @@
 
 <SettingsPane bind:open={settingsOpen} />
 <AddRepoDialog bind:open={addOpen} />
+<MoveRepoDialog bind:repoId={moveRepoId} />
 
 <style>
   .app {

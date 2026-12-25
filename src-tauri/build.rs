@@ -21,6 +21,7 @@ fn main() {
             "open_terminal",
             "record_opened",
             "set_bookmarked",
+            "move_repository",
         ]),
     ))
     .expect("failed to run tauri-build");

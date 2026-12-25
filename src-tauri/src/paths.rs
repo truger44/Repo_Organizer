@@ -191,6 +191,29 @@ pub fn rename_category_dir(
     Ok(true)
 }
 
+/// Rename a repository folder `src` → `dest`. Returns whether a rename happened.
+/// No-op if the source is missing. Error `exists` if the destination already exists.
+/// Recycle Bin is not used.
+pub fn rename_repo_dir(src: &Path, dest: &Path) -> Result<bool, AppError> {
+    if paths_equal(src, dest) {
+        return Ok(false);
+    }
+    if !src.exists() {
+        return Ok(false);
+    }
+    if dest.exists() {
+        return Err(AppError::new(
+            "exists",
+            format!("Destination already exists: {}", dest.display()),
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(src, dest)?;
+    Ok(true)
+}
+
 /// `{workspace}/{category_rel}/{repo_name}`.
 pub async fn workspace_dest(
     pool: &SqlitePool,
@@ -316,5 +339,53 @@ mod tests {
                 .unwrap_err();
             assert_eq!(err.code, "INVALID_REPO", "{name}");
         }
+    }
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn rename_repo_dir_moves_folder() {
+        let dir = unique_temp_dir("repoorganizer-rename-repo");
+        let src = dir.join("Uncategorized").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("marker.txt"), "x").unwrap();
+        let dest = dir.join("Tools").join("Hello-World");
+        assert!(rename_repo_dir(&src, &dest).unwrap());
+        assert!(!src.exists());
+        assert!(dest.join("marker.txt").is_file());
+    }
+
+    #[test]
+    fn rename_repo_dir_errors_if_dest_exists() {
+        let dir = unique_temp_dir("repoorganizer-rename-repo-exists");
+        let src = dir.join("Uncategorized").join("Hello-World");
+        let dest = dir.join("Tools").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let err = rename_repo_dir(&src, &dest).unwrap_err();
+        assert_eq!(err.code, "exists");
+        assert!(src.is_dir());
+        assert!(dest.is_dir());
+    }
+
+    #[test]
+    fn rename_repo_dir_missing_src_is_noop() {
+        let dir = unique_temp_dir("repoorganizer-rename-repo-missing");
+        let src = dir.join("gone").join("Hello-World");
+        let dest = dir.join("Tools").join("Hello-World");
+        assert!(!rename_repo_dir(&src, &dest).unwrap());
+        assert!(!dest.exists());
+        assert!(!dir.join("Tools").exists());
     }
 }

@@ -4,6 +4,8 @@
   import { app, openRepoTerminal, selectRepository } from "$lib/stores.svelte";
   import type { Category, Repository } from "$lib/types";
 
+  let { onrequestmove }: { onrequestmove: (id: string) => void } = $props();
+
   const VIRTUALIZE_AT = 60;
   const OVERSCAN = 8;
   const GROUP_H = 32;
@@ -142,6 +144,7 @@
             if (!row.repo.path_exists) return;
             void openRepoTerminal(row.repo.id);
           }}
+          onrequestmove={() => onrequestmove(row.repo.id)}
         />
       </div>
     {/if}

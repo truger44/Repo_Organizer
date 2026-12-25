@@ -610,6 +610,80 @@ pub async fn set_bookmarked(
     db::set_bookmarked(&pool, &id, bookmarked).await
 }
 
+fn repo_folder_name(repo: &Repository) -> String {
+    Path::new(&repo.local_path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| paths::is_safe_clone_name(n))
+        .map(str::to_string)
+        .unwrap_or_else(|| repo.name.clone())
+}
+
+pub async fn move_repository_inner(
+    pool: &SqlitePool,
+    id: &str,
+    category_id: Option<&str>,
+) -> Result<Repository, AppError> {
+    let repo = db::get_repository(pool, id).await?;
+    if let Some(cid) = category_id {
+        db::get_category(pool, cid).await?;
+    }
+    if repo.category_id.as_deref() == category_id {
+        return Ok(repo);
+    }
+    let settings = db::load_settings(pool).await?;
+    let workspace = settings.workspace_root.ok_or_else(|| {
+        AppError::new(
+            "NO_WORKSPACE",
+            "Choose a workspace folder in settings before moving",
+        )
+    })?;
+    let folder_name = repo_folder_name(&repo);
+    let dest = paths::workspace_dest(pool, &workspace, category_id, &folder_name).await?;
+    let src = PathBuf::from(&repo.local_path);
+    if dest.exists() && !paths::paths_equal(&src, &dest) {
+        return Err(AppError::new(
+            "exists",
+            format!("Destination already exists: {}", dest.display()),
+        ));
+    }
+    let moved = paths::rename_repo_dir(&src, &dest)?;
+    let path_exists = dest.is_dir();
+    match db::update_repository_location(
+        pool,
+        id,
+        category_id,
+        &dest.to_string_lossy(),
+        path_exists,
+    )
+    .await
+    {
+        Ok(updated) => Ok(updated),
+        Err(db_err) => {
+            if moved {
+                if let Err(rb) = paths::rename_repo_dir(&dest, &src) {
+                    return Err(AppError::new(
+                        "IO",
+                        format!(
+                            "Folder moved but database update failed ({db_err}); restore also failed: {rb}"
+                        ),
+                    ));
+                }
+            }
+            Err(db_err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn move_repository(
+    pool: State<'_, SqlitePool>,
+    id: String,
+    category_id: Option<String>,
+) -> Result<Repository, AppError> {
+    move_repository_inner(&pool, &id, category_id.as_deref()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,5 +1051,191 @@ mod tests {
         assert_eq!(err.code, "IO");
         let again = db::get_repository(&pool, &repo.id).await.unwrap();
         assert!(again.last_opened.is_none());
+    }
+
+    #[tokio::test]
+    async fn move_repository_renames_folder_and_updates_row() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-move-ok");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let cat = db::create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let src = dir.join("Uncategorized").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("marker.txt"), "x").unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            src.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let updated = move_repository_inner(&pool, &repo.id, Some(&cat.id))
+            .await
+            .unwrap();
+        let dest = dir.join("Tools").join("Hello-World");
+        assert_eq!(updated.category_id.as_deref(), Some(cat.id.as_str()));
+        assert!(paths::paths_equal(Path::new(&updated.local_path), &dest));
+        assert!(updated.path_exists);
+        assert!(!src.exists());
+        assert!(dest.join("marker.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn move_repository_errors_if_dest_exists() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-move-exists");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let cat = db::create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let src = dir.join("Uncategorized").join("Hello-World");
+        let dest = dir.join("Tools").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            src.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let err = move_repository_inner(&pool, &repo.id, Some(&cat.id))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "exists");
+        let still = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(still.category_id.is_none());
+        assert!(paths::paths_equal(Path::new(&still.local_path), &src));
+        assert!(src.is_dir());
+        assert!(dest.is_dir());
+    }
+
+    #[tokio::test]
+    async fn move_repository_missing_folder_updates_metadata_only() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-move-missing");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let cat = db::create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let src = dir.join("Uncategorized").join("Hello-World");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            src.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let updated = move_repository_inner(&pool, &repo.id, Some(&cat.id))
+            .await
+            .unwrap();
+        let dest = dir.join("Tools").join("Hello-World");
+        assert_eq!(updated.category_id.as_deref(), Some(cat.id.as_str()));
+        assert!(paths::paths_equal(Path::new(&updated.local_path), &dest));
+        assert!(!updated.path_exists);
+        assert!(!dest.exists());
+        assert!(!dir.join("Tools").exists());
+    }
+
+    #[tokio::test]
+    async fn move_repository_same_category_is_noop() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-move-same");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let src = dir.join("Uncategorized").join("Hello-World");
+        std::fs::create_dir_all(&src).unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            src.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let updated = move_repository_inner(&pool, &repo.id, None).await.unwrap();
+        assert!(updated.category_id.is_none());
+        assert!(paths::paths_equal(Path::new(&updated.local_path), &src));
+        assert!(src.is_dir());
+    }
+
+    #[tokio::test]
+    async fn move_repository_requires_workspace() {
+        let pool = db::init_in_memory().await;
+        let cat = db::create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            "C:\\ws\\Uncategorized\\Hello-World",
+            None,
+        )
+        .await
+        .unwrap();
+        let err = move_repository_inner(&pool, &repo.id, Some(&cat.id))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NO_WORKSPACE");
+    }
+
+    #[tokio::test]
+    async fn move_repository_missing_category() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-move-nocate");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "o",
+            "https://github.com/o/Hello-World.git",
+            dir.join("Hello-World").to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let err = move_repository_inner(&pool, &repo.id, Some("nope"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn move_repository_missing_repo() {
+        let pool = db::init_in_memory().await;
+        let err = move_repository_inner(&pool, "nope", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
     }
 }

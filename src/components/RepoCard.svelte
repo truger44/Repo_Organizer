@@ -1,13 +1,19 @@
 <script lang="ts">
   import { categoryPath } from "$lib/filterRepos";
-  import { app, setRepoBookmarked } from "$lib/stores.svelte";
+  import { app, REPO_DRAG_MIME, setRepoBookmarked } from "$lib/stores.svelte";
   import type { Repository } from "$lib/types";
 
   let {
     repo,
     onclick,
     ondblclick,
-  }: { repo: Repository; onclick: () => void; ondblclick: () => void } = $props();
+    onrequestmove,
+  }: {
+    repo: Repository;
+    onclick: () => void;
+    ondblclick: () => void;
+    onrequestmove: () => void;
+  } = $props();
 
   const path = $derived(categoryPath(app.categories, repo.category_id));
   const when = $derived(formatDate(repo.last_modified ?? repo.date_added));
@@ -36,9 +42,29 @@
       pending = false;
     });
   }
+
+  function onDragStart(e: DragEvent) {
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    dt.effectAllowed = "move";
+    dt.setData(REPO_DRAG_MIME, repo.id);
+    dt.setData("text/plain", repo.id);
+  }
+
+  function openMoveMenu(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    onrequestmove();
+  }
 </script>
 
-<div class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}>
+<div
+  class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}
+  role="group"
+  draggable="true"
+  ondragstart={onDragStart}
+  oncontextmenu={openMoveMenu}
+>
   <button
     type="button"
     class={["star", { pending }]}
@@ -51,7 +77,7 @@
   >
     {repo.is_bookmarked ? "★" : "☆"}
   </button>
-  <button type="button" class="body" {onclick} {ondblclick}>
+  <button type="button" class="body" {onclick} {ondblclick} draggable="true" ondragstart={onDragStart}>
     <span class="name">{repo.name}</span>
     <span class="meta">{path}</span>
     <span class="meta">{when}</span>

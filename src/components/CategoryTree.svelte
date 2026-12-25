@@ -5,7 +5,7 @@
     renameCategory,
     type Category,
   } from "$lib/api";
-  import { app, loadCategories } from "$lib/stores.svelte";
+  import { app, loadCategories, moveRepoToCategory, REPO_DRAG_MIME } from "$lib/stores.svelte";
 
   type Node = Category & { children: Node[] };
 
@@ -19,6 +19,7 @@
     name: string;
   } | null>(null);
   let submitting = $state(false);
+  let dropTarget = $state<string | "__uncategorized__" | null>(null);
 
   const tree = $derived(buildTree(app.categories));
 
@@ -129,6 +130,51 @@
   function onWindowClick(e: MouseEvent) {
     if (e.button === 0) menu = null;
   }
+
+  function dropKey(id: string | null): string {
+    return id ?? "__uncategorized__";
+  }
+
+  function isRepoDrag(e: DragEvent): boolean {
+    const types = e.dataTransfer?.types;
+    if (!types) return false;
+    return Array.from(types).includes(REPO_DRAG_MIME) || Array.from(types).includes("text/plain");
+  }
+
+  function repoIdFrom(e: DragEvent): string | null {
+    const dt = e.dataTransfer;
+    if (!dt) return null;
+    const id = dt.getData(REPO_DRAG_MIME) || dt.getData("text/plain");
+    return id || null;
+  }
+
+  function onRowDragOver(e: DragEvent, id: string | null) {
+    if (!isRepoDrag(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    dropTarget = dropKey(id);
+  }
+
+  function onRowDragLeave(e: DragEvent, id: string | null) {
+    const next = e.relatedTarget;
+    if (next instanceof Node && e.currentTarget instanceof Node && e.currentTarget.contains(next)) {
+      return;
+    }
+    if (dropTarget === dropKey(id)) dropTarget = null;
+  }
+
+  async function onRowDrop(e: DragEvent, id: string | null) {
+    e.preventDefault();
+    dropTarget = null;
+    const repoId = repoIdFrom(e);
+    if (!repoId) return;
+    errorMsg = null;
+    try {
+      await moveRepoToCategory(repoId, id);
+    } catch (err) {
+      errorMsg = messageOf(err);
+    }
+  }
 </script>
 
 <svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && closeMenu()} />
@@ -142,9 +188,15 @@
   <ul class="tree">
     <li>
       <div
-        class={["row", { selected: app.selectedCategoryId === null }]}
+        class={[
+          "row",
+          { selected: app.selectedCategoryId === null, "drop-target": dropTarget === "__uncategorized__" },
+        ]}
         role="group"
         oncontextmenu={(e) => openMenu(e, null)}
+        ondragover={(e) => onRowDragOver(e, null)}
+        ondragleave={(e) => onRowDragLeave(e, null)}
+        ondrop={(e) => void onRowDrop(e, null)}
       >
         <span class="twist placeholder"></span>
         <button type="button" class="name" onclick={() => select(null)}>Uncategorized</button>
@@ -155,10 +207,13 @@
       {#each nodes as n (n.id)}
         <li>
           <div
-            class={["row", { selected: app.selectedCategoryId === n.id }]}
+            class={["row", { selected: app.selectedCategoryId === n.id, "drop-target": dropTarget === n.id }]}
             style:--swatch={n.color ?? "transparent"}
             role="group"
             oncontextmenu={(e) => openMenu(e, n.id)}
+            ondragover={(e) => onRowDragOver(e, n.id)}
+            ondragleave={(e) => onRowDragLeave(e, n.id)}
+            ondrop={(e) => void onRowDrop(e, n.id)}
           >
             {#if n.children.length}
               <button
@@ -227,8 +282,8 @@
     {/if}
   </ul>
 
-  {#if errorMsg}
-    <p class="warn">{errorMsg}</p>
+  {#if errorMsg || app.moveError}
+    <p class="warn">{errorMsg ?? app.moveError}</p>
   {/if}
 </aside>
 
@@ -306,6 +361,11 @@
   }
 
   .row.selected {
+    background: var(--bg-hover);
+  }
+
+  .row.drop-target {
+    outline: 1px solid var(--accent);
     background: var(--bg-hover);
   }
 
