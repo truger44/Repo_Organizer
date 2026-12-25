@@ -119,24 +119,30 @@ pub async fn rename_category_inner(
         }
         None => std::path::PathBuf::from(&preview_slug),
     };
+    let mut moved = false;
     if let Some(ws) = settings.workspace_root.as_deref() {
-        let src = std::path::Path::new(ws).join(&old_rel);
-        let dest = std::path::Path::new(ws).join(&new_rel);
-        if src.exists() && !paths::paths_equal(&src, &dest) && dest.exists() {
-            return Err(AppError::new(
-                "exists",
-                format!("Destination already exists: {}", dest.display()),
-            ));
+        moved = paths::rename_category_dir(std::path::Path::new(ws), &old_rel, &new_rel)?;
+    }
+    match db::rename_category(pool, id, name).await {
+        Ok(updated) => Ok(updated),
+        Err(db_err) => {
+            if moved {
+                if let Some(ws) = settings.workspace_root.as_deref() {
+                    if let Err(rb) =
+                        paths::rename_category_dir(std::path::Path::new(ws), &new_rel, &old_rel)
+                    {
+                        return Err(AppError::new(
+                            "IO",
+                            format!(
+                                "Folder renamed but database update failed ({db_err}); restore also failed: {rb}"
+                            ),
+                        ));
+                    }
+                }
+            }
+            Err(db_err)
         }
     }
-    let updated = db::rename_category(pool, id, name).await?;
-    if let Some(ws) = settings.workspace_root.as_deref() {
-        if let Err(e) = paths::rename_category_dir(std::path::Path::new(ws), &old_rel, &new_rel) {
-            let _ = db::rename_category(pool, id, &before.name).await;
-            return Err(e);
-        }
-    }
-    Ok(updated)
 }
 
 #[tauri::command]

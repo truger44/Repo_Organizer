@@ -18,6 +18,7 @@
     id: string | null;
     name: string;
   } | null>(null);
+  let submitting = $state(false);
 
   const tree = $derived(buildTree(app.categories));
 
@@ -89,12 +90,13 @@
   }
 
   async function submitDraft() {
-    if (!draft) return;
+    if (!draft || submitting) return;
     const name = draft.name.trim();
     if (!name) {
       draft = null;
       return;
     }
+    submitting = true;
     errorMsg = null;
     try {
       if (draft.mode === "create") {
@@ -103,10 +105,11 @@
         await renameCategory(draft.id, name);
       }
       await loadCategories();
+      draft = null;
     } catch (e) {
       errorMsg = messageOf(e);
     } finally {
-      draft = null;
+      submitting = false;
     }
   }
 

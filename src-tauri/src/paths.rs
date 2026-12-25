@@ -127,19 +127,20 @@ pub fn paths_equal(a: &Path, b: &Path) -> bool {
 }
 
 /// Rename `{workspace}/{old_rel}` → `{workspace}/{new_rel}` when the source exists.
-/// No-op if the source is missing. Error `exists` if the destination already exists.
+/// Returns whether a rename happened. No-op if the source is missing.
+/// Error `exists` if the destination already exists.
 pub fn rename_category_dir(
     workspace: &Path,
     old_rel: &Path,
     new_rel: &Path,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let src = workspace.join(old_rel);
     let dest = workspace.join(new_rel);
     if paths_equal(&src, &dest) {
-        return Ok(());
+        return Ok(false);
     }
     if !src.exists() {
-        return Ok(());
+        return Ok(false);
     }
     if dest.exists() {
         return Err(AppError::new(
@@ -148,7 +149,7 @@ pub fn rename_category_dir(
         ));
     }
     std::fs::rename(&src, &dest)?;
-    Ok(())
+    Ok(true)
 }
 
 /// `{workspace}/{category_rel}/{repo_name}`.

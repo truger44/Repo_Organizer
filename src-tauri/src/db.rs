@@ -38,6 +38,54 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), AppError> {
     sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
         .execute(pool)
         .await?;
+    apply_0002_category_parent_key(pool).await?;
+    Ok(())
+}
+
+async fn apply_0002_category_parent_key(pool: &SqlitePool) -> Result<(), AppError> {
+    let cols: Vec<(String,)> = sqlx::query_as("SELECT name FROM pragma_table_info('categories')")
+        .fetch_all(pool)
+        .await?;
+    if !cols.iter().any(|(name,)| name == "parent_key") {
+        sqlx::raw_sql(include_str!("../migrations/0002_category_parent_key.sql"))
+            .execute(pool)
+            .await?;
+    } else {
+        sqlx::query(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_parent_key_name
+             ON categories(parent_key, name)",
+        )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_parent_key_slug
+             ON categories(parent_key, slug)",
+        )
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+fn map_constraint(err: sqlx::Error) -> AppError {
+    if let sqlx::Error::Database(db) = &err {
+        if db.is_unique_violation() {
+            return AppError::new(
+                "DUPLICATE",
+                "A category with this name or folder already exists here",
+            );
+        }
+    }
+    err.into()
+}
+
+fn reject_reserved_root(parent_id: Option<&str>, slug: &str) -> Result<(), AppError> {
+    if parent_id.is_none() && slug.eq_ignore_ascii_case("Uncategorized") {
+        return Err(AppError::new(
+            "reserved",
+            "Uncategorized is reserved for repos without a category",
+        ));
+    }
     Ok(())
 }
 
@@ -196,6 +244,7 @@ pub async fn create_category(
             "Category name is not a valid folder name",
         ));
     }
+    reject_reserved_root(parent_id, &slug)?;
     sibling_conflict(pool, parent_id, name, &slug, None).await?;
     let sort_order = next_sort_order(pool, parent_id).await?;
     let id = crate::models::new_id();
@@ -211,7 +260,8 @@ pub async fn create_category(
     .bind(icon)
     .bind(sort_order)
     .execute(pool)
-    .await?;
+    .await
+    .map_err(map_constraint)?;
     get_category(pool, &id).await
 }
 
@@ -232,6 +282,7 @@ pub async fn rename_category(
             "Category name is not a valid folder name",
         ));
     }
+    reject_reserved_root(existing.parent_id.as_deref(), &slug)?;
     sibling_conflict(
         pool,
         existing.parent_id.as_deref(),
@@ -245,7 +296,8 @@ pub async fn rename_category(
         .bind(&slug)
         .bind(id)
         .execute(pool)
-        .await?;
+        .await
+        .map_err(map_constraint)?;
     get_category(pool, id).await
 }
 
@@ -401,6 +453,56 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "DUPLICATE");
+    }
+
+    #[tokio::test]
+    async fn unique_index_rejects_duplicate_root_names() {
+        let pool = init_in_memory().await;
+        sqlx::query(
+            "INSERT INTO categories (id, parent_id, name, slug, sort_order)
+             VALUES ('a', NULL, 'Tools', 'Tools', 0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let err = sqlx::query(
+            "INSERT INTO categories (id, parent_id, name, slug, sort_order)
+             VALUES ('b', NULL, 'Tools', 'Other', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&err, sqlx::Error::Database(db) if db.is_unique_violation()),
+            "expected unique violation, got {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn create_category_rejects_reserved_uncategorized_root() {
+        let pool = init_in_memory().await;
+        let err = create_category(&pool, None, "Uncategorized", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "reserved");
+        let err = create_category(&pool, None, "uncategorized", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "reserved");
+    }
+
+    #[tokio::test]
+    async fn rename_category_rejects_reserved_uncategorized_root() {
+        let pool = init_in_memory().await;
+        let c = create_category(&pool, None, "Tools", None, None)
+            .await
+            .unwrap();
+        let err = rename_category(&pool, &c.id, "Uncategorized")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "reserved");
+        let still = get_category(&pool, &c.id).await.unwrap();
+        assert_eq!(still.name, "Tools");
     }
 
     #[tokio::test]
