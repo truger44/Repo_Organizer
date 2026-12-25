@@ -9,6 +9,14 @@
     const raw = marked.parse(md, { async: false }) as string;
     return DOMPurify.sanitize(raw, { FORBID_TAGS: ["img"] });
   }
+
+  function trapLinks(e: MouseEvent) {
+    const el = e.target;
+    if (!(el instanceof Element)) return;
+    const a = el.closest("a");
+    if (!a) return;
+    e.preventDefault();
+  }
 </script>
 
 <section class="pane" aria-label="README">
@@ -19,7 +27,7 @@
   {:else if app.readme == null}
     <p class="empty">No README.md found.</p>
   {:else}
-    <div class="prose">{@html html}</div>
+    <div class="prose" onclick={trapLinks} onauxclick={trapLinks}>{@html html}</div>
   {/if}
 </section>
 

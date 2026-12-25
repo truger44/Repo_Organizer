@@ -535,8 +535,11 @@ pub async fn list_repositories(pool: State<'_, SqlitePool>) -> Result<Vec<Reposi
 pub async fn read_readme_inner(pool: &SqlitePool, id: &str) -> Result<Option<String>, AppError> {
     let repo = db::get_repository(pool, id).await?;
     let dir = PathBuf::from(&repo.local_path);
-    if !dir.is_dir() {
-        db::set_path_exists(pool, id, false).await?;
+    let exists = dir.is_dir();
+    if exists != repo.path_exists {
+        db::set_path_exists(pool, id, exists).await?;
+    }
+    if !exists {
         return Ok(None);
     }
     Ok(read_readme_file(&dir))
@@ -796,6 +799,29 @@ mod tests {
         .unwrap();
         let text = read_readme_inner(&pool, &repo.id).await.unwrap();
         assert_eq!(text.as_deref(), Some("preview"));
+        let again = db::get_repository(&pool, &repo.id).await.unwrap();
+        assert!(again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn read_readme_restores_path_exists_when_dir_returns() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-readme-restore");
+        std::fs::write(dir.join("README.md"), "back").unwrap();
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Restored",
+            "o",
+            "https://github.com/o/Restored.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        db::set_path_exists(&pool, &repo.id, false).await.unwrap();
+        let text = read_readme_inner(&pool, &repo.id).await.unwrap();
+        assert_eq!(text.as_deref(), Some("back"));
         let again = db::get_repository(&pool, &repo.id).await.unwrap();
         assert!(again.path_exists);
     }
