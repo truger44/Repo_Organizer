@@ -705,17 +705,25 @@ pub async fn move_repository(
 #[tauri::command]
 pub async fn remove_from_library(
     pool: State<'_, SqlitePool>,
+    move_lock: State<'_, MoveLock>,
     ids: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
-    crate::trash_ops::remove_from_library(&pool, &ids).await
+    crate::trash_ops::remove_from_library_locked(&pool, &move_lock, &ids).await
 }
 
 #[tauri::command]
 pub async fn delete_from_disk(
     pool: State<'_, SqlitePool>,
+    move_lock: State<'_, MoveLock>,
     ids: Vec<String>,
 ) -> Result<Vec<String>, AppError> {
-    crate::trash_ops::delete_from_disk(&pool, &ids, &crate::trash_ops::SystemTrash).await
+    crate::trash_ops::delete_from_disk_locked(
+        &pool,
+        &move_lock,
+        &ids,
+        &crate::trash_ops::SystemTrash,
+    )
+    .await
 }
 
 #[cfg(test)]
