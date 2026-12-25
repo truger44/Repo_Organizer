@@ -14,6 +14,8 @@ fn main() {
             "set_category_icon",
             "reorder_categories",
             "delete_category",
+            "add_repository",
+            "cancel_clone",
         ])),
     )
     .expect("failed to run tauri-build");

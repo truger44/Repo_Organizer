@@ -16,6 +16,8 @@
     "allow-recolor-category",
     "allow-set-category-icon",
     "allow-reorder-categories",
-    "allow-delete-category"
+    "allow-delete-category",
+    "allow-add-repository",
+    "allow-cancel-clone"
   ]
 }

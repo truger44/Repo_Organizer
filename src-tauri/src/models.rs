@@ -23,11 +23,26 @@ pub struct Category {
     pub sort_order: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Repository {
+    pub id: String,
+    pub category_id: Option<String>,
+    pub name: String,
+    pub owner: String,
+    pub remote_url: String,
+    pub local_path: String,
+    pub notes: String,
+    pub is_bookmarked: bool,
+    pub date_added: String,
+    pub last_opened: Option<String>,
+    pub last_modified: Option<String>,
+    pub path_exists: bool,
+}
+
 pub fn new_id() -> String {
     ulid::Ulid::new().to_string()
 }
 
-#[allow(dead_code)]
 pub fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }

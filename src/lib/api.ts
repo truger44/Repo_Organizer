@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Category, GitCheck, Settings } from "./types";
+import type { Category, GitCheck, Repository, Settings } from "./types";
 
-export type { Category, GitCheck, Settings } from "./types";
+export type { Category, GitCheck, Repository, Settings } from "./types";
 
 export function getSettings(): Promise<Settings> {
   return invoke("get_settings");
@@ -50,4 +50,15 @@ export function reorderCategories(parentId: string | null, orderedIds: string[])
 
 export function deleteCategory(id: string): Promise<void> {
   return invoke("delete_category", { id });
+}
+
+export function addRepository(
+  input: string,
+  categoryId: string | null,
+): Promise<Repository> {
+  return invoke("add_repository", { input, categoryId });
+}
+
+export function cancelClone(): Promise<void> {
+  return invoke("cancel_clone");
 }

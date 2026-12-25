@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import AddRepoDialog from "../components/AddRepoDialog.svelte";
   import CategoryTree from "../components/CategoryTree.svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
   import { app, loadApp } from "$lib/stores.svelte";
 
   let settingsOpen = $state(false);
+  let addOpen = $state(false);
 
   onMount(() => {
     void loadApp();
@@ -14,14 +16,19 @@
 <div class="app">
   <header>
     <span class="title">RepoOrganizer</span>
-    <button
-      type="button"
-      class="gear"
-      aria-label="Settings"
-      onclick={() => (settingsOpen = !settingsOpen)}
-    >
-      ⚙
-    </button>
+    <div class="header-actions">
+      <button type="button" class="gear" aria-label="Add repository" onclick={() => (addOpen = true)}>
+        +
+      </button>
+      <button
+        type="button"
+        class="gear"
+        aria-label="Settings"
+        onclick={() => (settingsOpen = !settingsOpen)}
+      >
+        ⚙
+      </button>
+    </div>
   </header>
 
   {#if app.git && !app.git.present}
@@ -55,6 +62,7 @@
 </div>
 
 <SettingsPane bind:open={settingsOpen} />
+<AddRepoDialog bind:open={addOpen} />
 
 <style>
   .app {
@@ -73,6 +81,11 @@
 
   .title {
     font-weight: 600;
+  }
+
+  .header-actions {
+    display: flex;
+    gap: 0.35rem;
   }
 
   .gear {

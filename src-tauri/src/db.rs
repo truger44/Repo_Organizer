@@ -3,7 +3,7 @@ use sqlx::SqlitePool;
 use std::path::Path;
 
 use crate::error::AppError;
-use crate::models::{Category, Settings};
+use crate::models::{Category, Repository, Settings};
 use crate::paths;
 
 pub const KEY_WORKSPACE_ROOT: &str = "workspace_root";
@@ -382,6 +382,48 @@ pub async fn delete_category(pool: &SqlitePool, id: &str) -> Result<(), AppError
     Ok(())
 }
 
+const REPO_COLS: &str = "id, category_id, name, owner, remote_url, local_path, notes, is_bookmarked, date_added, last_opened, last_modified, path_exists";
+
+pub async fn get_repository(pool: &SqlitePool, id: &str) -> Result<Repository, AppError> {
+    sqlx::query_as::<_, Repository>(&format!(
+        "SELECT {REPO_COLS} FROM repositories WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::new("NOT_FOUND", format!("Repository not found: {id}")))
+}
+
+pub async fn insert_repository(
+    pool: &SqlitePool,
+    category_id: Option<&str>,
+    name: &str,
+    owner: &str,
+    remote_url: &str,
+    local_path: &str,
+    last_modified: Option<&str>,
+) -> Result<Repository, AppError> {
+    let id = crate::models::new_id();
+    let date_added = crate::models::now_rfc3339();
+    sqlx::query(
+        "INSERT INTO repositories
+         (id, category_id, name, owner, remote_url, local_path, notes, is_bookmarked, date_added, last_modified, path_exists)
+         VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, 1)",
+    )
+    .bind(&id)
+    .bind(category_id)
+    .bind(name)
+    .bind(owner)
+    .bind(remote_url)
+    .bind(local_path)
+    .bind(&date_added)
+    .bind(last_modified)
+    .execute(pool)
+    .await
+    .map_err(map_constraint)?;
+    get_repository(pool, &id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -613,5 +655,31 @@ mod tests {
             .unwrap();
         delete_category(&pool, &a.id).await.unwrap();
         assert!(list_categories(&pool).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn insert_repository_sets_path_exists_and_date() {
+        let pool = init_in_memory().await;
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Hello-World",
+            "octocat",
+            "https://github.com/octocat/Hello-World.git",
+            "C:\\ws\\Uncategorized\\Hello-World",
+            Some("2026-01-01T00:00:00+00:00"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(repo.name, "Hello-World");
+        assert_eq!(repo.owner, "octocat");
+        assert_eq!(repo.category_id, None);
+        assert!(repo.path_exists);
+        assert!(!repo.is_bookmarked);
+        assert_eq!(
+            repo.last_modified.as_deref(),
+            Some("2026-01-01T00:00:00+00:00")
+        );
+        assert!(!repo.date_added.is_empty());
     }
 }

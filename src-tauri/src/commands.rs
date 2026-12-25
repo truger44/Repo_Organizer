@@ -1,13 +1,33 @@
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::{Arc, Mutex};
+
+use serde::Serialize;
 use sqlx::SqlitePool;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::db;
 use crate::error::AppError;
-use crate::models::{Category, GitCheck, Settings};
+use crate::git;
+use crate::github::{self, RepoRef};
+use crate::models::{Category, GitCheck, Repository, Settings};
 use crate::paths;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub type CloneChildSlot = Arc<Mutex<Option<Child>>>;
+
+pub fn new_clone_slot() -> CloneChildSlot {
+    Arc::new(Mutex::new(None))
+}
+
+#[derive(Clone, Serialize)]
+struct CloneProgress {
+    repo: String,
+    line: String,
+}
 
 /// Confirm `path` exists and is a directory; return an absolute path string.
 pub fn resolve_workspace_dir(path: &str) -> Result<String, AppError> {
@@ -186,6 +206,179 @@ pub async fn delete_category(pool: State<'_, SqlitePool>, id: String) -> Result<
     db::delete_category(&pool, &id).await
 }
 
+pub async fn resolve_clone_plan(
+    pool: &SqlitePool,
+    input: &str,
+    category_id: Option<&str>,
+) -> Result<(RepoRef, PathBuf), AppError> {
+    let parsed = github::parse_repo_input(input)?;
+    let settings = db::load_settings(pool).await?;
+    let workspace = settings.workspace_root.ok_or_else(|| {
+        AppError::new(
+            "NO_WORKSPACE",
+            "Choose a workspace folder in settings before cloning",
+        )
+    })?;
+    if let Some(id) = category_id {
+        db::get_category(pool, id).await?;
+    }
+    let dest = paths::workspace_dest(pool, &workspace, category_id, &parsed.name).await?;
+    if dest.exists() {
+        return Err(AppError::new(
+            "exists",
+            format!("Destination already exists: {}", dest.display()),
+        ));
+    }
+    Ok((parsed, dest))
+}
+
+fn lock_slot(slot: &CloneChildSlot) -> Result<std::sync::MutexGuard<'_, Option<Child>>, AppError> {
+    slot.lock()
+        .map_err(|_| AppError::new("IO", "clone lock poisoned"))
+}
+
+fn recycle_dest(dest: &Path) -> Result<(), AppError> {
+    if dest.exists() {
+        trash::delete(dest).map_err(|e| {
+            AppError::new(
+                "IO",
+                format!("Failed to send incomplete clone to Recycle Bin: {e}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn run_clone(
+    url: &str,
+    dest: &Path,
+    repo: &str,
+    slot: &CloneChildSlot,
+    app: &tauri::AppHandle,
+) -> Result<(), AppError> {
+    let stderr = {
+        let mut g = lock_slot(slot)?;
+        if g.is_some() {
+            return Err(AppError::new("BUSY", "A clone is already in progress"));
+        }
+        let mut child = git::spawn_clone(url, dest)
+            .map_err(|e| AppError::new("clone_failed", format!("Failed to start git: {e}")))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| AppError::new("clone_failed", "git stderr was not piped"))?;
+        *g = Some(child);
+        stderr
+    };
+
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::new();
+    let mut collected = String::new();
+    loop {
+        match git::read_git_progress_line(&mut reader, &mut buf) {
+            Ok(Some(line)) => {
+                collected.push_str(&line);
+                collected.push('\n');
+                let _ = app.emit(
+                    "clone-progress",
+                    CloneProgress {
+                        repo: repo.to_string(),
+                        line,
+                    },
+                );
+            }
+            Ok(None) => break,
+            Err(e) => {
+                let _ = lock_slot(slot)?.take();
+                recycle_dest(dest)?;
+                return Err(AppError::new("clone_failed", e.to_string()));
+            }
+        }
+    }
+
+    let wait_res = {
+        let mut g = lock_slot(slot)?;
+        match g.take() {
+            Some(mut child) => child.wait(),
+            None => {
+                recycle_dest(dest)?;
+                return Err(AppError::new("clone_failed", "Clone process was lost"));
+            }
+        }
+    };
+
+    let status = match wait_res {
+        Ok(s) => s,
+        Err(e) => {
+            recycle_dest(dest)?;
+            return Err(AppError::new("clone_failed", e.to_string()));
+        }
+    };
+
+    if !status.success() {
+        recycle_dest(dest)?;
+        return Err(AppError::new(
+            "clone_failed",
+            git::stderr_tail(&collected, 2000),
+        ));
+    }
+    Ok(())
+}
+
+fn dest_mtime_rfc3339(dest: &Path) -> Option<String> {
+    dest.metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339())
+}
+
+#[tauri::command]
+pub async fn add_repository(
+    app: tauri::AppHandle,
+    pool: State<'_, SqlitePool>,
+    clone_slot: State<'_, CloneChildSlot>,
+    input: String,
+    category_id: Option<String>,
+) -> Result<Repository, AppError> {
+    let pool = pool.inner().clone();
+    let slot = clone_slot.inner().clone();
+    let (parsed, dest) = resolve_clone_plan(&pool, &input, category_id.as_deref()).await?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let url = parsed.clone_url.clone();
+    let dest_for_clone = dest.clone();
+    let repo_name = parsed.name.clone();
+    let app_for_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        run_clone(&url, &dest_for_clone, &repo_name, &slot, &app_for_clone)
+    })
+    .await
+    .map_err(|e| AppError::new("clone_failed", e.to_string()))??;
+
+    let last_modified = dest_mtime_rfc3339(&dest);
+    db::insert_repository(
+        &pool,
+        category_id.as_deref(),
+        &parsed.name,
+        &parsed.owner,
+        &parsed.clone_url,
+        &dest.to_string_lossy(),
+        last_modified.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cancel_clone(clone_slot: State<'_, CloneChildSlot>) -> Result<(), AppError> {
+    let mut g = lock_slot(&clone_slot)?;
+    if let Some(child) = g.as_mut() {
+        let _ = child.kill();
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +468,42 @@ mod tests {
         let still = db::get_category(&pool, &c.id).await.unwrap();
         assert_eq!(still.name, "Old Name");
         assert_eq!(still.slug, "Old-Name");
+    }
+
+    #[tokio::test]
+    async fn resolve_clone_plan_requires_workspace() {
+        let pool = db::init_in_memory().await;
+        let err = resolve_clone_plan(&pool, "octocat/Hello-World", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "NO_WORKSPACE");
+    }
+
+    #[tokio::test]
+    async fn resolve_clone_plan_rejects_existing_dest() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-clone-exists");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let dest = dir.join("Uncategorized").join("Hello-World");
+        std::fs::create_dir_all(&dest).unwrap();
+        let err = resolve_clone_plan(&pool, "octocat/Hello-World", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "exists");
+    }
+
+    #[tokio::test]
+    async fn resolve_clone_plan_rejects_invalid_repo() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-clone-invalid");
+        db::set_workspace(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let err = resolve_clone_plan(&pool, "not-a-repo", None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, "INVALID_REPO");
     }
 }

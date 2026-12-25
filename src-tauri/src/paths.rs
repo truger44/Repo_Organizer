@@ -153,7 +153,6 @@ pub fn rename_category_dir(
 }
 
 /// `{workspace}/{category_rel}/{repo_name}`.
-#[allow(dead_code)]
 pub async fn workspace_dest(
     pool: &SqlitePool,
     workspace: impl AsRef<Path>,

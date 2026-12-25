@@ -1,7 +1,7 @@
 mod commands;
 mod db;
 mod error;
-#[allow(dead_code)]
+mod git;
 mod github;
 mod models;
 mod paths;
@@ -18,6 +18,7 @@ pub fn run() {
             std::fs::create_dir_all(&app_data)?;
             let pool = tauri::async_runtime::block_on(db::init(&app_data))?;
             app.manage(pool);
+            app.manage(commands::new_clone_slot());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -32,6 +33,8 @@ pub fn run() {
             commands::set_category_icon,
             commands::reorder_categories,
             commands::delete_category,
+            commands::add_repository,
+            commands::cancel_clone,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

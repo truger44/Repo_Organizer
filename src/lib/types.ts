@@ -22,3 +22,23 @@ export type Category = {
   icon: string | null;
   sort_order: number;
 };
+
+export type Repository = {
+  id: string;
+  category_id: string | null;
+  name: string;
+  owner: string;
+  remote_url: string;
+  local_path: string;
+  notes: string;
+  is_bookmarked: boolean;
+  date_added: string;
+  last_opened: string | null;
+  last_modified: string | null;
+  path_exists: boolean;
+};
+
+export type CloneProgress = {
+  repo: string;
+  line: string;
+};
