@@ -601,6 +601,15 @@ pub async fn record_opened(
     db::record_opened(&pool, &id).await
 }
 
+#[tauri::command]
+pub async fn set_bookmarked(
+    pool: State<'_, SqlitePool>,
+    id: String,
+    bookmarked: bool,
+) -> Result<Repository, AppError> {
+    db::set_bookmarked(&pool, &id, bookmarked).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

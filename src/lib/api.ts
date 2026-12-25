@@ -78,3 +78,7 @@ export function openTerminal(id: string): Promise<void> {
 export function recordOpened(id: string): Promise<Repository> {
   return invoke("record_opened", { id });
 }
+
+export function setBookmarked(id: string, bookmarked: boolean): Promise<Repository> {
+  return invoke("set_bookmarked", { id, bookmarked });
+}

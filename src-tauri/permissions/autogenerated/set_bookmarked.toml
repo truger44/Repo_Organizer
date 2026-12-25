@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-bookmarked"
+description = "Enables the set_bookmarked command without any pre-configured scope."
+commands.allow = ["set_bookmarked"]
+
+[[permission]]
+identifier = "deny-set-bookmarked"
+description = "Denies the set_bookmarked command without any pre-configured scope."
+commands.deny = ["set_bookmarked"]

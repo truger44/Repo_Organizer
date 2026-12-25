@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import AddRepoDialog from "../components/AddRepoDialog.svelte";
+  import BookmarkBar from "../components/BookmarkBar.svelte";
   import CategoryTree from "../components/CategoryTree.svelte";
   import ReadmePane from "../components/ReadmePane.svelte";
   import RepoList from "../components/RepoList.svelte";
@@ -33,6 +34,8 @@
       </button>
     </div>
   </header>
+
+  <BookmarkBar />
 
   {#if app.git && !app.git.present}
     <div class="banner" role="alert">

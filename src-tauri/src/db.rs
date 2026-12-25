@@ -460,6 +460,25 @@ pub async fn record_opened(pool: &SqlitePool, id: &str) -> Result<Repository, Ap
     get_repository(pool, id).await
 }
 
+pub async fn set_bookmarked(
+    pool: &SqlitePool,
+    id: &str,
+    bookmarked: bool,
+) -> Result<Repository, AppError> {
+    let res = sqlx::query("UPDATE repositories SET is_bookmarked = ? WHERE id = ?")
+        .bind(bookmarked)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::new(
+            "NOT_FOUND",
+            format!("Repository not found: {id}"),
+        ));
+    }
+    get_repository(pool, id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -784,6 +803,35 @@ mod tests {
     async fn record_opened_missing_id() {
         let pool = init_in_memory().await;
         let err = record_opened(&pool, "nope").await.unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn set_bookmarked_toggles_flag() {
+        let pool = init_in_memory().await;
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Pinned",
+            "o",
+            "https://github.com/o/Pinned.git",
+            "C:\\ws\\Pinned",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!repo.is_bookmarked);
+        let on = set_bookmarked(&pool, &repo.id, true).await.unwrap();
+        assert!(on.is_bookmarked);
+        let off = set_bookmarked(&pool, &repo.id, false).await.unwrap();
+        assert!(!off.is_bookmarked);
+        assert!(!get_repository(&pool, &repo.id).await.unwrap().is_bookmarked);
+    }
+
+    #[tokio::test]
+    async fn set_bookmarked_missing_id() {
+        let pool = init_in_memory().await;
+        let err = set_bookmarked(&pool, "nope", true).await.unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
     }
 }

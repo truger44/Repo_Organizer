@@ -22,6 +22,7 @@
     "allow-list-repositories",
     "allow-read-readme",
     "allow-open-terminal",
-    "allow-record-opened"
+    "allow-record-opened",
+    "allow-set-bookmarked"
   ]
 }

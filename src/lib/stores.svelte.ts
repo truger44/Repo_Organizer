@@ -5,6 +5,7 @@ import {
   listRepositories,
   openTerminal,
   readReadme,
+  setBookmarked,
   setPreferredTerminal,
   setWorkspaceRoot,
   type Category,
@@ -111,5 +112,33 @@ export async function openRepoTerminal(id: string): Promise<void> {
     });
   } catch (e) {
     app.terminalError = messageOf(e);
+  }
+}
+
+function replaceRepo(updated: Repository): void {
+  const i = app.repositories.findIndex((r) => r.id === updated.id);
+  if (i >= 0) {
+    app.repositories[i] = updated;
+  } else {
+    app.repositories.push(updated);
+  }
+}
+
+export async function setRepoBookmarked(id: string, bookmarked: boolean): Promise<void> {
+  const i = app.repositories.findIndex((r) => r.id === id);
+  const prev = i >= 0 ? app.repositories[i].is_bookmarked : null;
+  if (i >= 0) {
+    app.repositories[i] = { ...app.repositories[i], is_bookmarked: bookmarked };
+  }
+  try {
+    replaceRepo(await setBookmarked(id, bookmarked));
+  } catch (e) {
+    if (i >= 0 && prev !== null) {
+      const j = app.repositories.findIndex((r) => r.id === id);
+      if (j >= 0) {
+        app.repositories[j] = { ...app.repositories[j], is_bookmarked: prev };
+      }
+    }
+    throw e;
   }
 }

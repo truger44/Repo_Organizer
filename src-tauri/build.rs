@@ -20,6 +20,7 @@ fn main() {
             "read_readme",
             "open_terminal",
             "record_opened",
+            "set_bookmarked",
         ]),
     ))
     .expect("failed to run tauri-build");

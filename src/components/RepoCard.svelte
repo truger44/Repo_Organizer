@@ -1,6 +1,6 @@
 <script lang="ts">
   import { categoryPath } from "$lib/filterRepos";
-  import { app } from "$lib/stores.svelte";
+  import { app, setRepoBookmarked } from "$lib/stores.svelte";
   import type { Repository } from "$lib/types";
 
   let {
@@ -17,33 +17,38 @@
     if (Number.isNaN(d.getTime())) return iso;
     return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
+
+  function toggleBookmark(e: MouseEvent) {
+    e.stopPropagation();
+    void setRepoBookmarked(repo.id, !repo.is_bookmarked);
+  }
 </script>
 
-<button
-  type="button"
-  class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}
-  {onclick}
-  {ondblclick}
->
-  <span class="name">{repo.name}</span>
-  <span class="meta">{path}</span>
-  <span class="meta">{when}</span>
-</button>
+<div class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}>
+  <button
+    type="button"
+    class="star"
+    aria-label={repo.is_bookmarked ? "Remove bookmark" : "Bookmark repository"}
+    aria-pressed={repo.is_bookmarked}
+    onclick={toggleBookmark}
+    ondblclick={(e) => e.stopPropagation()}
+  >
+    {repo.is_bookmarked ? "★" : "☆"}
+  </button>
+  <button type="button" class="body" {onclick} {ondblclick}>
+    <span class="name">{repo.name}</span>
+    <span class="meta">{path}</span>
+    <span class="meta">{when}</span>
+  </button>
+</div>
 
 <style>
   .card {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.1rem;
+    flex-direction: row;
+    align-items: stretch;
     width: 100%;
-    text-align: left;
-    border: none;
-    border-radius: 0;
     border-bottom: 1px solid var(--border);
-    background: transparent;
-    padding: 0.45rem 0.7rem;
-    min-height: 4.25rem;
   }
 
   .card:hover {
@@ -57,6 +62,46 @@
 
   .card.missing .name {
     color: var(--danger);
+  }
+
+  .star {
+    flex: 0 0 auto;
+    align-self: center;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    padding: 0.2rem 0.15rem 0.2rem 0.45rem;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  .star:hover {
+    background: transparent;
+    color: var(--text);
+  }
+
+  .star[aria-pressed="true"] {
+    color: var(--accent);
+  }
+
+  .body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    min-width: 0;
+    text-align: left;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    padding: 0.45rem 0.7rem 0.45rem 0.35rem;
+    min-height: 4.25rem;
+  }
+
+  .body:hover {
+    background: transparent;
   }
 
   .name {
