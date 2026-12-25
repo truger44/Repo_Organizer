@@ -1,7 +1,27 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Category, GitCheck, GitStatus, Repository, Settings } from "./types";
+import type {
+  AppearingPosition,
+  Category,
+  CustomEditorView,
+  EditorInfo,
+  GitCheck,
+  GitStatus,
+  RepoUpdate,
+  Repository,
+  Settings,
+} from "./types";
 
-export type { Category, GitCheck, GitStatus, Repository, Settings } from "./types";
+export type {
+  AppearingPosition,
+  Category,
+  CustomEditorView,
+  EditorInfo,
+  GitCheck,
+  GitStatus,
+  RepoUpdate,
+  Repository,
+  Settings,
+} from "./types";
 
 export function getSettings(): Promise<Settings> {
   return invoke("get_settings");
@@ -13,6 +33,14 @@ export function setWorkspaceRoot(path: string): Promise<Settings> {
 
 export function setPreferredTerminal(cmd: string): Promise<Settings> {
   return invoke("set_preferred_terminal", { cmd });
+}
+
+export function setMarkdownFontSize(size: number): Promise<Settings> {
+  return invoke("set_markdown_font_size", { size });
+}
+
+export function setAppearingPosition(position: AppearingPosition): Promise<Settings> {
+  return invoke("set_appearing_position", { position });
 }
 
 export function checkGit(): Promise<GitCheck> {
@@ -83,12 +111,32 @@ export function gitStatus(id: string): Promise<GitStatus> {
   return invoke("git_status", { id });
 }
 
+export function checkForUpdate(id: string): Promise<RepoUpdate> {
+  return invoke("check_for_update", { id });
+}
+
 export function openFileManager(id: string): Promise<void> {
   return invoke("open_file_manager", { id });
 }
 
-export function openEditor(id: string): Promise<void> {
-  return invoke("open_editor", { id });
+export function openEditor(id: string, editorId: string): Promise<void> {
+  return invoke("open_editor", { id, editorId });
+}
+
+export function listEditors(): Promise<EditorInfo[]> {
+  return invoke("list_editors");
+}
+
+export function listCustomEditors(): Promise<CustomEditorView[]> {
+  return invoke("list_custom_editors");
+}
+
+export function addCustomEditor(path: string, name?: string | null): Promise<CustomEditorView> {
+  return invoke("add_custom_editor", { path, name: name ?? null });
+}
+
+export function removeCustomEditor(id: string): Promise<void> {
+  return invoke("remove_custom_editor", { id });
 }
 
 export function openRemote(id: string): Promise<void> {

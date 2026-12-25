@@ -1,19 +1,21 @@
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ExitStatus};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use sqlx::SqlitePool;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::db;
+use crate::editors::{self, CustomEditorView, EditorInfo, RealFs};
 use crate::error::AppError;
 use crate::git;
 use crate::github::{self, RepoRef};
-use crate::models::{Category, GitCheck, GitStatus, Repository, Settings};
+use crate::models::{Category, GitCheck, GitStatus, RepoUpdate, Repository, Settings};
 use crate::paths;
 use crate::terminal::{self, LaunchSpec};
+use crate::winpos::{self, parse_appearing_position};
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg(windows)]
@@ -106,6 +108,39 @@ pub async fn set_preferred_terminal(
     cmd: String,
 ) -> Result<Settings, AppError> {
     db::set_preferred_terminal(&pool, &cmd).await?;
+    db::load_settings(&pool).await
+}
+
+#[tauri::command]
+pub async fn set_markdown_font_size(
+    pool: State<'_, SqlitePool>,
+    size: u32,
+) -> Result<Settings, AppError> {
+    db::set_markdown_font_size(&pool, size).await?;
+    db::load_settings(&pool).await
+}
+
+#[tauri::command]
+pub async fn set_appearing_position(
+    app: tauri::AppHandle,
+    pool: State<'_, SqlitePool>,
+    position: String,
+) -> Result<Settings, AppError> {
+    let parsed = parse_appearing_position(&position).ok_or_else(|| {
+        AppError::new(
+            "INVALID",
+            "Appearing position must be Left, Centered, or Right",
+        )
+    })?;
+    db::set_appearing_position(&pool, parsed).await?;
+    if let Some(window) = app.get_webview_window("main") {
+        if let Ok(mut layout) = db::load_window_layout(&pool).await {
+            layout.maximized = false;
+            layout.width = None;
+            layout.height = None;
+            winpos::apply_to_window(&window.as_ref().window(), &layout);
+        }
+    }
     db::load_settings(&pool).await
 }
 
@@ -623,6 +658,28 @@ pub async fn git_status(pool: State<'_, SqlitePool>, id: String) -> Result<GitSt
     git_status_inner(&pool, &id).await
 }
 
+pub async fn check_for_update_inner(pool: &SqlitePool, id: &str) -> Result<RepoUpdate, AppError> {
+    let (_repo, dir) = require_repo_dir(pool, id).await?;
+    let dest = dir.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || git::update_at(&dest))
+        .await
+        .map_err(|e| AppError::new("IO", e.to_string()))??;
+    if result.outcome == crate::models::UpdateOutcome::Updated {
+        if let Some(mtime) = dest_mtime_rfc3339(&dir) {
+            db::set_last_modified(pool, id, &mtime).await?;
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn check_for_update(
+    pool: State<'_, SqlitePool>,
+    id: String,
+) -> Result<RepoUpdate, AppError> {
+    check_for_update_inner(&pool, &id).await
+}
+
 pub async fn open_file_manager_inner(
     pool: &SqlitePool,
     id: &str,
@@ -646,56 +703,104 @@ pub async fn open_file_manager(
     .await
 }
 
-/// VS Code CLI name used with cwd = repo path and arg `.`.
-pub fn editor_program(lookup: impl Fn(&str) -> bool) -> Result<String, AppError> {
-    if lookup("code") || lookup("code.exe") {
-        Ok("code".into())
-    } else if lookup("code.cmd") {
-        Ok("code.cmd".into())
-    } else {
-        Err(AppError::new(
-            "editor_missing",
-            "VS Code (code) was not found on PATH",
-        ))
-    }
+pub async fn list_editors_inner(
+    pool: &SqlitePool,
+    catalog: Vec<EditorInfo>,
+    fs: &impl editors::ProbeFs,
+) -> Result<Vec<EditorInfo>, AppError> {
+    let custom = db::load_custom_editors(pool).await?;
+    Ok(editors::merge_for_menu(catalog, &custom, fs))
 }
 
-pub fn spawn_editor(program: &str, dir: &Path) -> Result<(), AppError> {
-    let mut cmd = std::process::Command::new(program);
-    cmd.arg(".");
-    cmd.current_dir(dir);
-    cmd.stdin(Stdio::null());
-    cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    match cmd.spawn() {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::new(
-            "editor_missing",
-            "VS Code (code) was not found on PATH",
-        )),
-        Err(e) => Err(e.into()),
-    }
+#[tauri::command]
+pub async fn list_editors(pool: State<'_, SqlitePool>) -> Result<Vec<EditorInfo>, AppError> {
+    list_editors_inner(&pool, editors::detect_installed(), &RealFs).await
+}
+
+pub async fn list_custom_editors_inner(
+    pool: &SqlitePool,
+    fs: &impl editors::ProbeFs,
+) -> Result<Vec<CustomEditorView>, AppError> {
+    let custom = db::load_custom_editors(pool).await?;
+    Ok(editors::custom_views(&custom, fs))
+}
+
+#[tauri::command]
+pub async fn list_custom_editors(
+    pool: State<'_, SqlitePool>,
+) -> Result<Vec<CustomEditorView>, AppError> {
+    list_custom_editors_inner(&pool, &RealFs).await
+}
+
+pub async fn add_custom_editor_inner(
+    pool: &SqlitePool,
+    path: &str,
+    name: Option<&str>,
+    fs: &impl editors::ProbeFs,
+) -> Result<CustomEditorView, AppError> {
+    let existing = db::load_custom_editors(pool).await?;
+    let next = editors::add_custom(&existing, Path::new(path), name, fs)?;
+    db::save_custom_editors(pool, &next).await?;
+    editors::invalidate_detect_cache();
+    let added = next.last().expect("added");
+    Ok(editors::custom_views(&[added.clone()], fs)
+        .into_iter()
+        .next()
+        .expect("view"))
+}
+
+#[tauri::command]
+pub async fn add_custom_editor(
+    pool: State<'_, SqlitePool>,
+    path: String,
+    name: Option<String>,
+) -> Result<CustomEditorView, AppError> {
+    add_custom_editor_inner(&pool, &path, name.as_deref(), &RealFs).await
+}
+
+pub async fn remove_custom_editor_inner(pool: &SqlitePool, id: &str) -> Result<(), AppError> {
+    let existing = db::load_custom_editors(pool).await?;
+    let next = editors::remove_custom(&existing, id)?;
+    db::save_custom_editors(pool, &next).await?;
+    editors::invalidate_detect_cache();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_custom_editor(pool: State<'_, SqlitePool>, id: String) -> Result<(), AppError> {
+    remove_custom_editor_inner(&pool, &id).await
 }
 
 pub async fn open_editor_inner(
     pool: &SqlitePool,
     id: &str,
-    lookup: impl Fn(&str) -> bool,
-    spawn: impl Fn(&str, &Path) -> Result<(), AppError>,
+    editor_id: &str,
+    catalog: Vec<EditorInfo>,
+    fs: &impl editors::ProbeFs,
+    spawn: impl Fn(&Path, &Path) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     let (_repo, dir) = require_repo_dir(pool, id).await?;
-    let program = editor_program(lookup)?;
+    let custom = db::load_custom_editors(pool).await?;
+    let menu = editors::merge_for_menu(catalog, &custom, fs);
+    let program = editors::resolve_launch_path(editor_id, &menu, &custom, fs)?;
     spawn(&program, &dir)
 }
 
 #[tauri::command]
-pub async fn open_editor(pool: State<'_, SqlitePool>, id: String) -> Result<(), AppError> {
-    open_editor_inner(&pool, &id, terminal::program_on_path, spawn_editor).await
+pub async fn open_editor(
+    pool: State<'_, SqlitePool>,
+    id: String,
+    editor_id: String,
+) -> Result<(), AppError> {
+    open_editor_inner(
+        &pool,
+        &id,
+        &editor_id,
+        editors::detect_installed(),
+        &RealFs,
+        editors::spawn_editor,
+    )
+    .await
 }
 
 pub async fn open_remote_inner(
@@ -1167,6 +1272,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn check_for_update_inner_missing_path() {
+        let pool = db::init_in_memory().await;
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Gone",
+            "o",
+            "https://github.com/o/Gone.git",
+            "C:\\this-repoorganizer-path-should-not-exist\\GoneUpdate",
+            None,
+        )
+        .await
+        .unwrap();
+        let err = check_for_update_inner(&pool, &repo.id).await.unwrap_err();
+        assert_eq!(err.code, "missing_path");
+    }
+
+    #[tokio::test]
+    async fn check_for_update_inner_not_a_repo() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-update-not-git");
+        let repo = db::insert_repository(
+            &pool,
+            None,
+            "Local",
+            "o",
+            "https://github.com/o/Local.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let err = check_for_update_inner(&pool, &repo.id).await.unwrap_err();
+        assert_eq!(err.code, "not_a_repo");
+    }
+
+    #[tokio::test]
     async fn refresh_path_existence_marks_missing_and_restores() {
         let pool = db::init_in_memory().await;
         let dir = unique_temp_dir("repoorganizer-refresh-path");
@@ -1210,19 +1352,6 @@ mod tests {
         let pool = db::init_in_memory().await;
         let list = refresh_path_existence_inner(&pool).await.unwrap();
         assert!(list.is_empty());
-    }
-
-    #[test]
-    fn editor_program_missing_is_editor_missing() {
-        let err = editor_program(|_| false).unwrap_err();
-        assert_eq!(err.code, "editor_missing");
-    }
-
-    #[test]
-    fn editor_program_prefers_code() {
-        assert_eq!(editor_program(|n| n == "code").unwrap(), "code");
-        assert_eq!(editor_program(|n| n == "code.exe").unwrap(), "code");
-        assert_eq!(editor_program(|n| n == "code.cmd").unwrap(), "code.cmd");
     }
 
     #[tokio::test]
@@ -1294,7 +1423,9 @@ mod tests {
         let err = open_editor_inner(
             &pool,
             &repo.id,
-            |_| false,
+            "catalog:vscode",
+            vec![],
+            &editors::RealFs,
             |_, _| {
                 *spawned.lock().unwrap() = true;
                 Ok(())
@@ -1307,9 +1438,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn open_editor_inner_spawns_code_dot() {
+    async fn open_editor_inner_spawns_selected_editor() {
         let pool = db::init_in_memory().await;
         let dir = unique_temp_dir("repoorganizer-open-editor-ok");
+        let exe_dir = unique_temp_dir("repoorganizer-fake-code");
+        let exe = exe_dir.join("Code.exe");
+        std::fs::write(&exe, b"fake").unwrap();
         let repo = db::insert_repository(
             &pool,
             None,
@@ -1321,20 +1455,28 @@ mod tests {
         )
         .await
         .unwrap();
+        let catalog = vec![EditorInfo {
+            id: "catalog:vscode".into(),
+            name: "Visual Studio Code".into(),
+            path: exe.to_string_lossy().into_owned(),
+            source: editors::EditorSource::Catalog,
+        }];
         let spawned = std::sync::Mutex::new(None);
         open_editor_inner(
             &pool,
             &repo.id,
-            |n| n == "code",
+            "catalog:vscode",
+            catalog,
+            &editors::RealFs,
             |program, path| {
-                *spawned.lock().unwrap() = Some((program.to_string(), path.to_path_buf()));
+                *spawned.lock().unwrap() = Some((program.to_path_buf(), path.to_path_buf()));
                 Ok(())
             },
         )
         .await
         .unwrap();
         let (program, path) = spawned.lock().unwrap().clone().expect("spawned");
-        assert_eq!(program, "code");
+        assert_eq!(program, exe);
         assert_eq!(path, dir);
     }
 

@@ -2,6 +2,7 @@
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { onDestroy } from "svelte";
   import { addRepository, cancelClone, type Category } from "$lib/api";
+  import { stripGithubWebPrefix } from "$lib/githubInput";
   import { app, loadCategories, loadRepositories } from "$lib/stores.svelte";
   import type { CloneProgress } from "$lib/types";
 
@@ -62,8 +63,9 @@
       errorMsg = "Choose a workspace folder before adding repositories.";
       return;
     }
-    const input = url.trim();
+    const input = stripGithubWebPrefix(url);
     if (!input) return;
+    url = input;
     errorMsg = null;
     cloning = true;
     log = "";
@@ -90,6 +92,22 @@
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape" && !cloning) open = false;
   }
+
+  function onPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData("text");
+    if (text == null) return;
+    const stripped = stripGithubWebPrefix(text);
+    if (stripped === text) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    if (!(el instanceof HTMLInputElement)) {
+      url = stripped;
+      return;
+    }
+    const start = el.selectionStart ?? url.length;
+    const end = el.selectionEnd ?? url.length;
+    url = `${url.slice(0, start)}${stripped}${url.slice(end)}`;
+  }
 </script>
 
 {#if open}
@@ -104,8 +122,9 @@
       GitHub URL or owner/repo
       <input
         bind:value={url}
-        placeholder="octocat/Hello-World"
+        placeholder="owner/repo or github.com/owner/repo"
         disabled={cloning}
+        onpaste={onPaste}
         onkeydown={(e) => e.key === "Enter" && void clone()}
       />
     </label>

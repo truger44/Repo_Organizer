@@ -3,11 +3,13 @@
   import {
     app,
     closeRepoContextMenu,
+    loadEditors,
     loadGitStatus,
     openRepoContextMenu,
     openRepoEditor,
     openRepoFileManager,
     openRepoRemote,
+    checkRepoUpdate,
     openRepoTerminal,
     removeReposFromLibrary,
     REPO_DRAG_MIME,
@@ -42,6 +44,17 @@
   let pending = $state(false);
   let lastToggleAt = 0;
   const menu = $derived(app.contextMenu?.repoId === repo.id ? app.contextMenu : null);
+  let openWithOpen = $state(false);
+  const flyoutLeft = $derived(menu ? menu.x + 200 > (globalThis.innerWidth ?? 1200) : false);
+
+  $effect(() => {
+    if (menu) {
+      openWithOpen = false;
+      void loadEditors().catch(() => {
+        /* menu still offers Settings via empty state */
+      });
+    }
+  });
 
   $effect(() => {
     if (repo.path_exists) void loadGitStatus(repo.id);
@@ -196,19 +209,54 @@
     <button
       type="button"
       role="menuitem"
-      disabled={!repo.path_exists}
-      onclick={() => runMenu(() => void openRepoFileManager(repo.id))}
+      disabled={!repo.path_exists || app.updateBusyId === repo.id}
+      onclick={() => runMenu(() => void checkRepoUpdate(repo.id))}
     >
-      Open in File Explorer
+      Check for update
     </button>
     <button
       type="button"
       role="menuitem"
       disabled={!repo.path_exists}
-      onclick={() => runMenu(() => void openRepoEditor(repo.id))}
+      onclick={() => runMenu(() => void openRepoFileManager(repo.id))}
     >
-      Open in VS Code
+      Open in File Explorer
     </button>
+    <div class="open-with">
+      <button
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={openWithOpen}
+        disabled={!repo.path_exists}
+        onclick={(e) => {
+          e.stopPropagation();
+          openWithOpen = !openWithOpen;
+        }}
+      >
+        Open with
+      </button>
+      {#if openWithOpen}
+        <div class={["flyout", { left: flyoutLeft }]} role="menu">
+          {#if app.editorsLoading && app.editors.length === 0}
+            <span class="empty">Looking for editors…</span>
+          {:else if app.editors.length === 0}
+            <span class="empty">No editors found. Add one in Settings.</span>
+          {:else}
+            {#each app.editors as editor (editor.id)}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={!repo.path_exists}
+                onclick={() => runMenu(() => void openRepoEditor(repo.id, editor.id))}
+              >
+                {editor.name}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+    </div>
     <button type="button" role="menuitem" onclick={() => runMenu(() => void openRepoRemote(repo.id))}>
       Open remote
     </button>
@@ -373,6 +421,44 @@
 
   .menu button:hover:not(:disabled) {
     background: var(--bg-hover);
+  }
+
+  .open-with {
+    position: relative;
+  }
+
+  .open-with > button::after {
+    content: "▸";
+    float: right;
+    opacity: 0.7;
+  }
+
+  .flyout {
+    position: absolute;
+    left: calc(100% + 0.15rem);
+    top: 0;
+    z-index: 41;
+    min-width: 12rem;
+    max-height: 18rem;
+    overflow: auto;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  }
+
+  .flyout.left {
+    left: auto;
+    right: calc(100% + 0.15rem);
+  }
+
+  .flyout .empty {
+    color: var(--muted);
+    font-size: 0.85rem;
+    padding: 0.4em 0.55em;
   }
 
   .meta {

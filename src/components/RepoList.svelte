@@ -159,7 +159,7 @@
       {#if !app.settings?.workspace_root}
         Choose a workspace folder before adding repositories.
       {:else if app.repositories.length === 0}
-        No repositories yet. Add one with +.
+        No repositories yet. Add one with + Add or F4.
       {:else}
         No repositories match this search.
       {/if}

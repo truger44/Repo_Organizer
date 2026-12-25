@@ -1,10 +1,66 @@
-.DS_Store
-node_modules
+# Dependencies
+node_modules/
+
+# SvelteKit / Vite
+.svelte-kit/
 /build
-/.svelte-kit
 /package
+dist/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+**/*.rs.bk
+*.pdb
+
+/release
+
+# Env and secrets
 .env
 .env.*
 !.env.example
-vite.config.js.timestamp-*
-vite.config.ts.timestamp-*
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+id_rsa.pub
+id_ed25519.pub
+
+# Local databases (app data lives in the OS app dir)
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Editors / local tooling
+.idea/
+.superpowers/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Internal agent plans (not part of the product)
+docs/superpowers/
+
+# Windows build leftovers outside target/
+*.exe
+*.msi
+*.nsis

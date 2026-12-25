@@ -124,7 +124,9 @@ pub fn is_safe_clone_name(name: &str) -> bool {
     }
     let mut comps = Path::new(name).components();
     match (comps.next(), comps.next()) {
-        (Some(std::path::Component::Normal(seg)), None) => seg.as_encoded_bytes() == name.as_bytes(),
+        (Some(std::path::Component::Normal(seg)), None) => {
+            seg.as_encoded_bytes() == name.as_bytes()
+        }
         _ => false,
     }
 }
@@ -140,10 +142,9 @@ pub fn is_strict_child(parent: &Path, child: &Path) -> bool {
     let (p, c) = (p.to_ascii_lowercase(), c.to_ascii_lowercase());
     #[cfg(not(windows))]
     let (p, c) = (p.into_owned(), c.into_owned());
-    let rest = c.strip_prefix(&p).and_then(|r| {
-        r.strip_prefix('\\')
-            .or_else(|| r.strip_prefix('/'))
-    });
+    let rest = c
+        .strip_prefix(&p)
+        .and_then(|r| r.strip_prefix('\\').or_else(|| r.strip_prefix('/')));
     let Some(rest) = rest else {
         return false;
     };
@@ -233,7 +234,10 @@ pub async fn workspace_dest(
     if !is_strict_child(workspace, &dest) {
         return Err(AppError::new(
             "INVALID_REPO",
-            format!("Clone destination is outside the workspace: {}", dest.display()),
+            format!(
+                "Clone destination is outside the workspace: {}",
+                dest.display()
+            ),
         ));
     }
     Ok(dest)
@@ -260,7 +264,9 @@ mod tests {
         let ws = Path::new("C:\\ws");
         assert!(is_strict_child(
             ws,
-            &PathBuf::from("C:\\ws").join("Uncategorized").join("Hello-World")
+            &PathBuf::from("C:\\ws")
+                .join("Uncategorized")
+                .join("Hello-World")
         ));
         assert!(!is_strict_child(ws, ws));
         assert!(!is_strict_child(ws, Path::new("C:\\ws\\..")));

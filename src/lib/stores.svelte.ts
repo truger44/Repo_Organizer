@@ -1,28 +1,40 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  addCustomEditor,
   checkGit,
   deleteFromDisk,
   getSettings,
   listCategories,
+  listCustomEditors,
+  listEditors,
   listRepositories,
   moveRepository,
   gitStatus,
+  checkForUpdate,
   openEditor,
   openFileManager,
   openRemote,
   openTerminal,
   readReadme,
   refreshPathExistence,
+  removeCustomEditor,
   removeFromLibrary,
   setBookmarked,
+  setAppearingPosition,
+  setMarkdownFontSize,
   setPreferredTerminal,
   setWorkspaceRoot,
   type Category,
+  type CustomEditorView,
+  type EditorInfo,
   type GitCheck,
   type GitStatus,
   type Repository,
+  type AppearingPosition,
   type Settings,
 } from "./api";
+
+export type { AppearingPosition };
 
 export const REPO_DRAG_MIME = "application/x-repoorganizer-repo";
 
@@ -39,12 +51,17 @@ export const app = $state({
   readmeLoading: false,
   terminalError: null as string | null,
   actionError: null as string | null,
+  updateBusyId: null as string | null,
+  updateMessage: null as string | null,
   gitStatuses: {} as Record<string, GitStatus>,
   moveError: null as string | null,
   selectMode: false,
   selectedIds: [] as string[],
   deleteError: null as string | null,
   contextMenu: null as { repoId: string; x: number; y: number } | null,
+  editors: [] as EditorInfo[],
+  editorsLoading: false,
+  customEditors: [] as CustomEditorView[],
 });
 
 export function openRepoContextMenu(repoId: string, x: number, y: number): void {
@@ -96,6 +113,12 @@ export async function loadGitStatus(id: string): Promise<void> {
   }
 }
 
+export async function reloadGitStatus(id: string): Promise<void> {
+  gitStatusInflight.delete(id);
+  delete app.gitStatuses[id];
+  await loadGitStatus(id);
+}
+
 export async function loadPathExistence(): Promise<void> {
   app.repositories = await refreshPathExistence();
 }
@@ -122,6 +145,8 @@ export async function loadApp(): Promise<void> {
 export async function selectRepository(id: string): Promise<void> {
   app.selectedRepoId = id;
   app.terminalError = null;
+  app.updateMessage = null;
+  app.actionError = null;
   const seq = ++readmeSeq;
   app.readmeLoading = true;
   app.readme = null;
@@ -159,6 +184,18 @@ export async function applyPreferredTerminal(cmd: string): Promise<Settings> {
   return next;
 }
 
+export async function applyMarkdownFontSize(size: number): Promise<Settings> {
+  const next = await setMarkdownFontSize(size);
+  app.settings = next;
+  return next;
+}
+
+export async function applyAppearingPosition(position: AppearingPosition): Promise<Settings> {
+  const next = await setAppearingPosition(position);
+  app.settings = next;
+  return next;
+}
+
 export async function openRepoTerminal(id: string): Promise<void> {
   app.terminalError = null;
   app.actionError = null;
@@ -169,6 +206,55 @@ export async function openRepoTerminal(id: string): Promise<void> {
     });
   } catch (e) {
     app.terminalError = messageOf(e);
+  }
+}
+
+function formatUpdateMessage(files: string[], behind: number): string {
+  const n = files.length;
+  const fileBit =
+    n === 0 ? "files" : n === 1 ? "1 file" : `${n} files`;
+  const commitBit = behind === 1 ? "1 commit" : `${behind} commits`;
+  if (n === 0) {
+    return `Updated (${commitBit}).`;
+  }
+  return `Updated ${fileBit} from ${commitBit}.`;
+}
+
+export async function checkRepoUpdate(id: string): Promise<void> {
+  if (app.updateBusyId) return;
+  app.updateBusyId = id;
+  app.updateMessage = null;
+  app.actionError = null;
+  app.terminalError = null;
+  try {
+    const result = await checkForUpdate(id);
+    app.gitStatuses[id] = result.status;
+    if (result.outcome === "updated") {
+      app.updateMessage = formatUpdateMessage(result.files, result.behind);
+    } else {
+      app.updateMessage = "Already up to date.";
+    }
+    await loadRepositories().catch(() => {
+      /* last_modified refresh is best-effort */
+    });
+    if (app.selectedRepoId === id) {
+      const seq = ++readmeSeq;
+      try {
+        const text = await readReadme(id);
+        if (seq !== readmeSeq) return;
+        app.readme = text;
+      } catch {
+        if (seq !== readmeSeq) return;
+      }
+    }
+  } catch (e) {
+    app.updateMessage = null;
+    app.actionError = messageOf(e);
+    await reloadGitStatus(id).catch(() => {
+      /* badge refresh is best-effort after a failed update */
+    });
+  } finally {
+    if (app.updateBusyId === id) app.updateBusyId = null;
   }
 }
 
@@ -186,8 +272,46 @@ export async function openRepoFileManager(id: string): Promise<void> {
   await runOpener(id, openFileManager);
 }
 
-export async function openRepoEditor(id: string): Promise<void> {
-  await runOpener(id, openEditor);
+export async function openRepoEditor(id: string, editorId: string): Promise<void> {
+  await runOpener(id, (repoId) => openEditor(repoId, editorId));
+}
+
+let editorsSeq = 0;
+
+export async function loadEditors(): Promise<void> {
+  const seq = ++editorsSeq;
+  app.editorsLoading = true;
+  try {
+    const list = await listEditors();
+    if (seq !== editorsSeq) return;
+    app.editors = list;
+  } finally {
+    if (seq === editorsSeq) app.editorsLoading = false;
+  }
+}
+
+export async function loadCustomEditors(): Promise<void> {
+  app.customEditors = await listCustomEditors();
+}
+
+export async function chooseEditorBinary(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: "Executable", extensions: ["exe"] }],
+  });
+  if (typeof selected !== "string" || selected === "") return null;
+  return selected;
+}
+
+export async function addEditorFromPath(path: string, name?: string): Promise<CustomEditorView> {
+  const row = await addCustomEditor(path, name);
+  await Promise.all([loadCustomEditors(), loadEditors()]);
+  return row;
+}
+
+export async function removeEditor(id: string): Promise<void> {
+  await removeCustomEditor(id);
+  await Promise.all([loadCustomEditors(), loadEditors()]);
 }
 
 export async function openRepoRemote(id: string): Promise<void> {

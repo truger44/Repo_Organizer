@@ -300,13 +300,9 @@ mod tests {
         std::fs::create_dir_all(&c_dir).unwrap();
         let c = insert_at(&pool, "Later", &c_dir).await;
         let fake = FakeTrash::new();
-        let err = delete_from_disk(
-            &pool,
-            &[a.id.clone(), b.id.clone(), c.id.clone()],
-            &fake,
-        )
-        .await
-        .unwrap_err();
+        let err = delete_from_disk(&pool, &[a.id.clone(), b.id.clone(), c.id.clone()], &fake)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, "OUTSIDE_WORKSPACE");
         assert_eq!(err.succeeded, vec![a.id.clone()]);
         assert_eq!(fake.deleted_paths(), vec![inside.clone()]);
@@ -352,13 +348,9 @@ mod tests {
         let b = insert_at(&pool, "B", &b_dir).await;
         let c = insert_at(&pool, "C", &c_dir).await;
         let fake = FakeTrash::fail_on(b_dir.clone());
-        let err = delete_from_disk(
-            &pool,
-            &[a.id.clone(), b.id.clone(), c.id.clone()],
-            &fake,
-        )
-        .await
-        .unwrap_err();
+        let err = delete_from_disk(&pool, &[a.id.clone(), b.id.clone(), c.id.clone()], &fake)
+            .await
+            .unwrap_err();
         assert_eq!(err.code, "TRASH");
         assert_eq!(err.succeeded, vec![a.id.clone()]);
         assert_eq!(fake.deleted_paths(), vec![a_dir.clone()]);

@@ -73,8 +73,9 @@
       return;
     }
 
-    if (mod && e.key.toLowerCase() === "n") {
+    if ((mod && e.key.toLowerCase() === "n") || e.key === "F4") {
       e.preventDefault();
+      if (dialogOpen()) return;
       if (!hasWorkspace) {
         settingsOpen = true;
         return;
@@ -142,16 +143,17 @@
       {/if}
       <button
         type="button"
-        class="gear"
+        class="add-repo"
         aria-label="Add repository"
-        title={hasWorkspace ? "Add repository" : "Choose a workspace folder first"}
+        aria-keyshortcuts="F4"
+        title={hasWorkspace ? "Add repository (F4)" : "Choose a workspace folder first"}
         disabled={!hasWorkspace}
         onclick={() => {
           if (!hasWorkspace) return;
           addOpen = true;
         }}
       >
-        +
+        + Add
       </button>
       <button
         type="button"
@@ -237,6 +239,23 @@
     font-size: 1.15rem;
     padding: 0.2em 0.5em;
     line-height: 1;
+  }
+
+  .add-repo {
+    font-size: 0.95rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    padding: 0.4em 0.9em;
+    line-height: 1.2;
+    color: #0b1220;
+    background: var(--accent);
+    border-color: #8bb8ff;
+    box-shadow: 0 0 0 1px rgba(110, 168, 254, 0.35);
+  }
+
+  .add-repo:hover:not(:disabled) {
+    background: #8bb8ff;
+    filter: none;
   }
 
   .banner {

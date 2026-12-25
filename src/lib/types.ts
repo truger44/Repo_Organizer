@@ -1,6 +1,26 @@
+export type AppearingPosition = "left" | "centered" | "right";
+
 export type Settings = {
   workspace_root: string | null;
   preferred_terminal: string;
+  markdown_font_size: number;
+  appearing_position: AppearingPosition;
+};
+
+export type EditorSource = "catalog" | "custom";
+
+export type EditorInfo = {
+  id: string;
+  name: string;
+  path: string;
+  source: EditorSource;
+};
+
+export type CustomEditorView = {
+  id: string;
+  name: string;
+  path: string;
+  missing: boolean;
 };
 
 export type GitCheck = {
@@ -9,6 +29,15 @@ export type GitCheck = {
 };
 
 export type GitStatus = "clean" | "dirty" | "ahead" | "behind" | "unknown";
+
+export type UpdateOutcome = "up_to_date" | "updated";
+
+export type RepoUpdate = {
+  outcome: UpdateOutcome;
+  behind: number;
+  files: string[];
+  status: GitStatus;
+};
 
 export type AppError = {
   message: string;

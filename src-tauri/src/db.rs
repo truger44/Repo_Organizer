@@ -2,12 +2,25 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::Path;
 
+use crate::editors::CustomEditor;
 use crate::error::AppError;
 use crate::models::{Category, Repository, Settings};
 use crate::paths;
+use crate::winpos::{
+    clamp_saved_size, parse_appearing_position, AppearingPosition, WindowLayout, WindowSnapshot,
+};
 
 pub const KEY_WORKSPACE_ROOT: &str = "workspace_root";
 pub const KEY_PREFERRED_TERMINAL: &str = "preferred_terminal";
+pub const KEY_MARKDOWN_FONT_SIZE: &str = "markdown_font_size";
+pub const KEY_CUSTOM_EDITORS: &str = "custom_editors";
+pub const KEY_APPEARING_POSITION: &str = "appearing_position";
+pub const KEY_WINDOW_WIDTH: &str = "window_width";
+pub const KEY_WINDOW_HEIGHT: &str = "window_height";
+pub const KEY_WINDOW_MAXIMIZED: &str = "window_maximized";
+pub const DEFAULT_MARKDOWN_FONT_SIZE: u32 = 14;
+pub const MIN_MARKDOWN_FONT_SIZE: u32 = 12;
+pub const MAX_MARKDOWN_FONT_SIZE: u32 = 28;
 
 pub async fn init(app_data_dir: &Path) -> Result<SqlitePool, AppError> {
     std::fs::create_dir_all(app_data_dir)?;
@@ -43,13 +56,21 @@ async fn run_migrations(pool: &SqlitePool) -> Result<(), AppError> {
 }
 
 async fn apply_0002_category_parent_key(pool: &SqlitePool) -> Result<(), AppError> {
-    let cols: Vec<(String,)> = sqlx::query_as("SELECT name FROM pragma_table_info('categories')")
+    // table_xinfo includes generated VIRTUAL columns; table_info can omit them.
+    let cols: Vec<(String,)> = sqlx::query_as("SELECT name FROM pragma_table_xinfo('categories')")
         .fetch_all(pool)
         .await?;
     if !cols.iter().any(|(name,)| name == "parent_key") {
-        sqlx::raw_sql(include_str!("../migrations/0002_category_parent_key.sql"))
-            .execute(pool)
-            .await?;
+        let sql = include_str!("../migrations/0002_category_parent_key.sql");
+        if let Err(err) = sqlx::raw_sql(sql).execute(pool).await {
+            let duplicate = matches!(
+                &err,
+                sqlx::Error::Database(db) if db.message().contains("duplicate column name")
+            );
+            if !duplicate {
+                return Err(err.into());
+            }
+        }
     } else {
         sqlx::query(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_parent_key_name
@@ -97,6 +118,103 @@ pub async fn set_preferred_terminal(pool: &SqlitePool, cmd: &str) -> Result<(), 
     upsert_setting(pool, KEY_PREFERRED_TERMINAL, cmd).await
 }
 
+pub fn parse_markdown_font_size(value: &str) -> u32 {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|n| (MIN_MARKDOWN_FONT_SIZE..=MAX_MARKDOWN_FONT_SIZE).contains(n))
+        .unwrap_or(DEFAULT_MARKDOWN_FONT_SIZE)
+}
+
+pub async fn set_markdown_font_size(pool: &SqlitePool, size: u32) -> Result<(), AppError> {
+    if !(MIN_MARKDOWN_FONT_SIZE..=MAX_MARKDOWN_FONT_SIZE).contains(&size) {
+        return Err(AppError::new(
+            "INVALID",
+            format!(
+                "Markdown font size must be between {MIN_MARKDOWN_FONT_SIZE} and {MAX_MARKDOWN_FONT_SIZE}"
+            ),
+        ));
+    }
+    upsert_setting(pool, KEY_MARKDOWN_FONT_SIZE, &size.to_string()).await
+}
+
+pub async fn set_appearing_position(
+    pool: &SqlitePool,
+    position: AppearingPosition,
+) -> Result<(), AppError> {
+    upsert_setting(pool, KEY_APPEARING_POSITION, position.as_str()).await
+}
+
+pub async fn save_window_snapshot(
+    pool: &SqlitePool,
+    snap: &WindowSnapshot,
+) -> Result<(), AppError> {
+    if let (Some(w), Some(h)) = (snap.width, snap.height) {
+        upsert_setting(pool, KEY_WINDOW_WIDTH, &w.to_string()).await?;
+        upsert_setting(pool, KEY_WINDOW_HEIGHT, &h.to_string()).await?;
+    }
+    upsert_setting(
+        pool,
+        KEY_WINDOW_MAXIMIZED,
+        if snap.maximized { "1" } else { "0" },
+    )
+    .await
+}
+
+pub async fn load_window_layout(pool: &SqlitePool) -> Result<WindowLayout, AppError> {
+    let settings = load_settings(pool).await?;
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM settings")
+        .fetch_all(pool)
+        .await?;
+    let mut width = None;
+    let mut height = None;
+    let mut maximized = false;
+    for (key, value) in rows {
+        match key.as_str() {
+            KEY_WINDOW_WIDTH => {
+                if let Ok(n) = value.parse::<u32>() {
+                    width = Some(n);
+                }
+            }
+            KEY_WINDOW_HEIGHT => {
+                if let Ok(n) = value.parse::<u32>() {
+                    height = Some(n);
+                }
+            }
+            KEY_WINDOW_MAXIMIZED => {
+                maximized = value == "1" || value.eq_ignore_ascii_case("true");
+            }
+            _ => {}
+        }
+    }
+    let size = match (width, height) {
+        (Some(w), Some(h)) => clamp_saved_size(w, h),
+        _ => None,
+    };
+    Ok(WindowLayout {
+        appearing: settings.appearing_position,
+        width: size.map(|s| s.0),
+        height: size.map(|s| s.1),
+        maximized,
+    })
+}
+
+pub async fn load_custom_editors(pool: &SqlitePool) -> Result<Vec<CustomEditor>, AppError> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE key = ?")
+        .bind(KEY_CUSTOM_EDITORS)
+        .fetch_optional(pool)
+        .await?;
+    match row {
+        None => Ok(Vec::new()),
+        Some((value,)) => crate::editors::parse_custom_editors(&value),
+    }
+}
+
+pub async fn save_custom_editors(pool: &SqlitePool, list: &[CustomEditor]) -> Result<(), AppError> {
+    let json = crate::editors::custom_to_json(list)?;
+    upsert_setting(pool, KEY_CUSTOM_EDITORS, &json).await
+}
+
 pub async fn upsert_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), AppError> {
     sqlx::query(
         "INSERT INTO settings (key, value) VALUES (?, ?)
@@ -116,6 +234,8 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, AppError> {
 
     let mut workspace_root = None;
     let mut preferred_terminal = String::new();
+    let mut markdown_font_size = DEFAULT_MARKDOWN_FONT_SIZE;
+    let mut appearing_position = AppearingPosition::Centered;
     for (key, value) in rows {
         match key.as_str() {
             KEY_WORKSPACE_ROOT => {
@@ -124,6 +244,12 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, AppError> {
                 }
             }
             KEY_PREFERRED_TERMINAL => preferred_terminal = value,
+            KEY_MARKDOWN_FONT_SIZE => markdown_font_size = parse_markdown_font_size(&value),
+            KEY_APPEARING_POSITION => {
+                if let Some(pos) = parse_appearing_position(&value) {
+                    appearing_position = pos;
+                }
+            }
             _ => {}
         }
     }
@@ -131,6 +257,8 @@ pub async fn load_settings(pool: &SqlitePool) -> Result<Settings, AppError> {
     Ok(Settings {
         workspace_root,
         preferred_terminal,
+        markdown_font_size,
+        appearing_position,
     })
 }
 
@@ -414,6 +542,25 @@ pub async fn set_path_exists(pool: &SqlitePool, id: &str, exists: bool) -> Resul
     Ok(())
 }
 
+pub async fn set_last_modified(
+    pool: &SqlitePool,
+    id: &str,
+    last_modified: &str,
+) -> Result<Repository, AppError> {
+    let res = sqlx::query("UPDATE repositories SET last_modified = ? WHERE id = ?")
+        .bind(last_modified)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::new(
+            "NOT_FOUND",
+            format!("Repository not found: {id}"),
+        ));
+    }
+    get_repository(pool, id).await
+}
+
 pub async fn insert_repository(
     pool: &SqlitePool,
     category_id: Option<&str>,
@@ -532,6 +679,15 @@ mod tests {
         let s = load_settings(&pool).await.unwrap();
         assert_eq!(s.workspace_root, None);
         assert_eq!(s.preferred_terminal, "");
+        assert_eq!(s.markdown_font_size, DEFAULT_MARKDOWN_FONT_SIZE);
+        assert_eq!(s.appearing_position, AppearingPosition::Centered);
+    }
+
+    #[tokio::test]
+    async fn category_parent_key_migration_is_idempotent() {
+        let pool = init_in_memory().await;
+        apply_0002_category_parent_key(&pool).await.unwrap();
+        apply_0002_category_parent_key(&pool).await.unwrap();
     }
 
     #[tokio::test]
@@ -540,6 +696,126 @@ mod tests {
         set_preferred_terminal(&pool, "wt.exe -d .").await.unwrap();
         let s = load_settings(&pool).await.unwrap();
         assert_eq!(s.preferred_terminal, "wt.exe -d .");
+    }
+
+    #[tokio::test]
+    async fn set_and_get_markdown_font_size() {
+        let pool = init_in_memory().await;
+        set_markdown_font_size(&pool, 20).await.unwrap();
+        let s = load_settings(&pool).await.unwrap();
+        assert_eq!(s.markdown_font_size, 20);
+    }
+
+    #[tokio::test]
+    async fn markdown_font_size_rejects_out_of_range() {
+        let pool = init_in_memory().await;
+        let err = set_markdown_font_size(&pool, 48).await.unwrap_err();
+        assert_eq!(err.code, "INVALID");
+        let s = load_settings(&pool).await.unwrap();
+        assert_eq!(s.markdown_font_size, DEFAULT_MARKDOWN_FONT_SIZE);
+    }
+
+    #[tokio::test]
+    async fn markdown_font_size_invalid_stored_value_falls_back() {
+        let pool = init_in_memory().await;
+        upsert_setting(&pool, KEY_MARKDOWN_FONT_SIZE, "nope")
+            .await
+            .unwrap();
+        let s = load_settings(&pool).await.unwrap();
+        assert_eq!(s.markdown_font_size, DEFAULT_MARKDOWN_FONT_SIZE);
+    }
+
+    #[tokio::test]
+    async fn set_and_get_appearing_position() {
+        let pool = init_in_memory().await;
+        set_appearing_position(&pool, AppearingPosition::Right)
+            .await
+            .unwrap();
+        let s = load_settings(&pool).await.unwrap();
+        assert_eq!(s.appearing_position, AppearingPosition::Right);
+    }
+
+    #[tokio::test]
+    async fn appearing_position_invalid_stored_value_falls_back() {
+        let pool = init_in_memory().await;
+        upsert_setting(&pool, KEY_APPEARING_POSITION, "diagonal")
+            .await
+            .unwrap();
+        let s = load_settings(&pool).await.unwrap();
+        assert_eq!(s.appearing_position, AppearingPosition::Centered);
+    }
+
+    #[tokio::test]
+    async fn window_snapshot_round_trip() {
+        let pool = init_in_memory().await;
+        save_window_snapshot(
+            &pool,
+            &WindowSnapshot {
+                width: Some(1024),
+                height: Some(768),
+                maximized: false,
+            },
+        )
+        .await
+        .unwrap();
+        let layout = load_window_layout(&pool).await.unwrap();
+        assert_eq!(layout.width, Some(1024));
+        assert_eq!(layout.height, Some(768));
+        assert!(!layout.maximized);
+        assert_eq!(layout.appearing, AppearingPosition::Centered);
+    }
+
+    #[tokio::test]
+    async fn window_snapshot_skip_size_keeps_previous_size() {
+        let pool = init_in_memory().await;
+        save_window_snapshot(
+            &pool,
+            &WindowSnapshot {
+                width: Some(900),
+                height: Some(700),
+                maximized: false,
+            },
+        )
+        .await
+        .unwrap();
+        save_window_snapshot(
+            &pool,
+            &WindowSnapshot {
+                width: None,
+                height: None,
+                maximized: true,
+            },
+        )
+        .await
+        .unwrap();
+        let layout = load_window_layout(&pool).await.unwrap();
+        assert_eq!(layout.width, Some(900));
+        assert_eq!(layout.height, Some(700));
+        assert!(layout.maximized);
+    }
+
+    #[tokio::test]
+    async fn tiny_saved_window_size_is_ignored() {
+        let pool = init_in_memory().await;
+        upsert_setting(&pool, KEY_WINDOW_WIDTH, "80").await.unwrap();
+        upsert_setting(&pool, KEY_WINDOW_HEIGHT, "80").await.unwrap();
+        let layout = load_window_layout(&pool).await.unwrap();
+        assert_eq!(layout.width, None);
+        assert_eq!(layout.height, None);
+    }
+
+    #[tokio::test]
+    async fn custom_editors_round_trip() {
+        let pool = init_in_memory().await;
+        assert!(load_custom_editors(&pool).await.unwrap().is_empty());
+        let list = vec![crate::editors::CustomEditor {
+            id: "custom:1".into(),
+            name: "Foo".into(),
+            path: r"C:\ed\foo.exe".into(),
+        }];
+        save_custom_editors(&pool, &list).await.unwrap();
+        let loaded = load_custom_editors(&pool).await.unwrap();
+        assert_eq!(loaded, list);
     }
 
     #[tokio::test]

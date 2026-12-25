@@ -79,6 +79,10 @@
     menu = null;
   }
 
+  function focusDraft(node: HTMLInputElement) {
+    queueMicrotask(() => node.focus());
+  }
+
   function startCreate(parentId: string | null) {
     draft = { mode: "create", parentId, id: null, name: "" };
     if (parentId) expanded[parentId] = true;
@@ -234,6 +238,7 @@
                 bind:value={draft.name}
                 onkeydown={draftKey}
                 onblur={() => void submitDraft()}
+                {@attach focusDraft}
               />
             {:else}
               <button type="button" class="name" onclick={() => select(n.id)}>{n.name}</button>
@@ -250,6 +255,7 @@
                     placeholder="Name"
                     onkeydown={draftKey}
                     onblur={() => void submitDraft()}
+                    {@attach focusDraft}
                   />
                 </div>
               </li>
@@ -276,6 +282,7 @@
             placeholder="Name"
             onkeydown={draftKey}
             onblur={() => void submitDraft()}
+            {@attach focusDraft}
           />
         </div>
       </li>

@@ -1,9 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+use crate::winpos::AppearingPosition;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     pub workspace_root: Option<String>,
     pub preferred_terminal: String,
+    pub markdown_font_size: u32,
+    pub appearing_position: AppearingPosition,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +24,21 @@ pub enum GitStatus {
     Ahead,
     Behind,
     Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateOutcome {
+    UpToDate,
+    Updated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoUpdate {
+    pub outcome: UpdateOutcome,
+    pub behind: u32,
+    pub files: Vec<String>,
+    pub status: GitStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]

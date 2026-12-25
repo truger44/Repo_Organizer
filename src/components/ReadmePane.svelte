@@ -1,14 +1,22 @@
 <script lang="ts">
   import DOMPurify from "isomorphic-dompurify";
   import { marked } from "marked";
-  import { app, openRepoTerminal } from "$lib/stores.svelte";
+  import { app, checkRepoUpdate, openRepoTerminal } from "$lib/stores.svelte";
 
   const html = $derived(app.readme ? sanitize(app.readme) : "");
   const selected = $derived(app.repositories.find((r) => r.id === app.selectedRepoId) ?? null);
+  const markdownFontSize = $derived(`${app.settings?.markdown_font_size ?? 14}px`);
+
+  const updating = $derived(selected != null && app.updateBusyId === selected.id);
 
   async function openTerm() {
     if (!selected) return;
     await openRepoTerminal(selected.id);
+  }
+
+  async function checkUpdate() {
+    if (!selected) return;
+    await checkRepoUpdate(selected.id);
   }
 
   function sanitize(md: string): string {
@@ -31,12 +39,22 @@
       <button type="button" onclick={() => void openTerm()} disabled={!selected?.path_exists}>
         Open Terminal
       </button>
+      <button
+        type="button"
+        onclick={() => void checkUpdate()}
+        disabled={!selected?.path_exists || updating}
+      >
+        {updating ? "Checking…" : "Check for update"}
+      </button>
     </div>
     {#if app.terminalError}
       <p class="warn">{app.terminalError}</p>
     {/if}
     {#if app.actionError}
       <p class="warn">{app.actionError}</p>
+    {/if}
+    {#if app.updateMessage}
+      <p class="note">{app.updateMessage}</p>
     {/if}
   {/if}
   {#if !app.selectedRepoId}
@@ -46,7 +64,12 @@
   {:else if app.readme == null}
     <p class="empty">No README.md found.</p>
   {:else}
-    <div class="prose" onclick={trapLinks} onauxclick={trapLinks}>{@html html}</div>
+    <div
+      class="prose"
+      style:--readme-font-size={markdownFontSize}
+      onclick={trapLinks}
+      onauxclick={trapLinks}
+    >{@html html}</div>
   {/if}
 </section>
 
@@ -71,6 +94,11 @@
     margin: 0 0 0.75rem;
   }
 
+  .note {
+    color: var(--muted);
+    margin: 0 0 0.75rem;
+  }
+
   .empty {
     color: var(--muted);
     margin: 0;
@@ -79,6 +107,7 @@
   .prose {
     max-width: 48rem;
     line-height: 1.6;
+    font-size: var(--readme-font-size, 14px);
   }
 
   .prose :global(h1),
@@ -90,16 +119,16 @@
   }
 
   .prose :global(h1) {
-    font-size: 1.45rem;
+    font-size: 1.45em;
     margin-top: 0;
   }
 
   .prose :global(h2) {
-    font-size: 1.2rem;
+    font-size: 1.2em;
   }
 
   .prose :global(h3) {
-    font-size: 1.05rem;
+    font-size: 1.05em;
   }
 
   .prose :global(p),

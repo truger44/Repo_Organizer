@@ -1,17 +1,53 @@
 # RepoOrganizer
 
-Windows-first desktop app for cloning GitHub repositories into a local workspace, grouping them in a category tree, and opening them in a terminal, File Explorer, or VS Code.
+Repo organizer is a basic rust tauri windows application that helps users to bookmark and easily download git repos.
+clicking the terminal button or double clicking the repo card automaticly opens the default terminal in that repos folder path.
+
+Library metadata lives in a local SQLite database. Git uses your existing credential helper.
+
+## Features
+
+- Clone from a GitHub URL, `github.com/owner/repo`, or `owner/repo` (F4 or **+ Add**)
+- Nested categories with colors and icons; clones sit in matching folders under your workspace
+- README preview, bookmarks, search (Ctrl+K)
+- Open terminal (Enter), File Explorer, browser remote, or a detected editor
+- Git status badges (clean / dirty / ahead / behind)
+- Remove from the library, or send clone folders to the Recycle Bin
 
 ## Requirements
 
-- **Windows 10/11** (this MVP ships an NSIS installer only)
-- **Git for Windows** on `PATH` (`git --version` must work). Cloning, status badges, and most actions need Git.
-- **WebView2** — the installer downloads the Evergreen bootstrapper if the runtime is missing (`downloadBootstrapper`)
-- **VS Code** (`code` on `PATH`) only if you use “Open in VS Code”
+- Windows 10 or 11
+- [Git for Windows](https://git-scm.com/download/win) on `PATH` (`git --version`)
+- [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) (the NSIS installer can download the Evergreen bootstrapper)
+- [pnpm](https://pnpm.io/) 10, Node.js, and a Rust toolchain for building from source if not using the compiled exe.
 
-## Workspace layout
+## Run from source
 
-Pick a workspace folder in Settings before adding repositories. Clones land under that root, mirroring the category tree:
+```bash
+pnpm install
+pnpm tauri dev
+```
+
+## Tests
+
+```bash
+pnpm test
+cd src-tauri && cargo test
+```
+
+## Release installer
+
+```bash
+pnpm tauri build
+```
+
+NSIS output can be found at: `src-tauri/target/release/bundle/nsis/`.
+
+## Usage
+
+1. Open Settings and choose a workspace folder. **+ Add** stays disabled until you do.
+2. Press F4 (or Ctrl+N) and paste a GitHub address. The app strips `https://github.com/` and `github.com/` for you.
+3. Clones land under the workspace, mirroring the category tree:
 
 ```
 <workspace>/
@@ -22,29 +58,26 @@ Pick a workspace folder in Settings before adding repositories. Clones land unde
       Some-Repo/
 ```
 
-Moving a repo to another category moves its folder on disk the same way.
+4. Select a card to preview the README. Double-click or Enter opens a terminal in that folder.
+5. Right-click a card for File Explorer, GitHub, or **Open with** (VS Code, Cursor, JetBrains, Visual Studio, Sublime, Zed, plus any `.exe` you add in Settings).
+6. Missing folders show **Missing on disk**. You can remove the library row. Delete-from-disk sends to the Recycle Bin.
 
-## Using the app
+If Git is missing, a banner asks you to install Git for Windows and restart.
 
-1. Install, launch, choose a workspace folder (Add is disabled until you do).
-2. Add a GitHub URL or `owner/repo`. Clone failures (auth, network, destination exists) show git stderr in the dialog.
-3. Select a card to preview README. Double-click or Enter opens a terminal in that folder.
-4. Missing folders show **Missing on disk**; Open Terminal is disabled; you can **Remove from library**.
-5. Delete can remove library rows only, or send clone folders to the **Recycle Bin** (never a permanent delete from the app).
+### Keyboard
 
-Git not found: a banner asks you to install Git for Windows and restart.
+| Key | Action |
+| --- | --- |
+| F4 or Ctrl+N | Add repository |
+| Ctrl+K | Focus search |
+| Enter | Open terminal for the selected repo |
+| Delete | Select-mode for remove |
+| Escape | Close dialogs, menus, or selection |
 
-## Develop
+## Data on disk
 
-```
-pnpm install
-pnpm tauri dev
-```
+SQLite file: `%APPDATA%\com.repoorganizer.app\repoorganizer.db` (Tauri app data dir). Workspace clones are ordinary Git checkouts you already chose.
 
-Release installer (NSIS):
+## License
 
-```
-pnpm tauri build
-```
-
-The setup executable is written under `src-tauri/target/release/bundle/nsis/`.
+MIT. See [LICENSE](LICENSE).

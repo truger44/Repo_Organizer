@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-markdown-font-size"
+description = "Enables the set_markdown_font_size command without any pre-configured scope."
+commands.allow = ["set_markdown_font_size"]
+
+[[permission]]
+identifier = "deny-set-markdown-font-size"
+description = "Denies the set_markdown_font_size command without any pre-configured scope."
+commands.deny = ["set_markdown_font_size"]

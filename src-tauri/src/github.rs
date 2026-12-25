@@ -35,6 +35,26 @@ fn is_github_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("github.com")
 }
 
+/// Strip a pasted GitHub website prefix, case-insensitive.
+/// `https://github.com/owner/repo` and `github.com/owner/repo` become `owner/repo`.
+fn strip_github_web_prefix(s: &str) -> &str {
+    let lower = s.to_ascii_lowercase();
+    const PREFIXES: [&str; 6] = [
+        "https://www.github.com/",
+        "http://www.github.com/",
+        "https://github.com/",
+        "http://github.com/",
+        "www.github.com/",
+        "github.com/",
+    ];
+    for prefix in PREFIXES {
+        if lower.starts_with(prefix) {
+            return &s[prefix.len()..];
+        }
+    }
+    s
+}
+
 fn valid_segment(s: &str) -> bool {
     if s == "." || s == ".." {
         return false;
@@ -54,9 +74,7 @@ fn split_owner_name(path: &str) -> Result<(String, String), AppError> {
     let owner = parts[0];
     let name = parts[1];
     if !valid_segment(owner) || !valid_segment(name) {
-        return Err(parse_err(
-            "Owner and repo must match [A-Za-z0-9_.-]+",
-        ));
+        return Err(parse_err("Owner and repo must match [A-Za-z0-9_.-]+"));
     }
     Ok((owner.to_string(), name.to_string()))
 }
@@ -79,21 +97,27 @@ fn host_and_path_from_url(s: &str) -> Result<(String, String), AppError> {
     let (authority, path) = rest
         .split_once('/')
         .ok_or_else(|| parse_err("URL is missing a path"))?;
-    let hostport = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let hostport = authority
+        .rsplit_once('@')
+        .map(|(_, h)| h)
+        .unwrap_or(authority);
     let host = hostport.split(':').next().unwrap_or(hostport);
     Ok((host.to_string(), path.to_string()))
 }
 
 pub fn parse_repo_input(input: &str) -> Result<RepoRef, AppError> {
     let s = normalize(input);
+    let s = strip_github_web_prefix(&s);
+    let s = s
+        .split_once(['?', '#'])
+        .map(|(head, _)| head)
+        .unwrap_or(s)
+        .to_string();
     if s.is_empty() {
         return Err(parse_err("Repository input is empty"));
     }
 
-    let path = if s.starts_with("https://")
-        || s.starts_with("http://")
-        || s.starts_with("ssh://")
-    {
+    let path = if s.starts_with("https://") || s.starts_with("http://") || s.starts_with("ssh://") {
         let (host, path) = host_and_path_from_url(&s)?;
         if !is_github_host(&host) {
             return Err(parse_err("Only GitHub hosts are supported"));
@@ -137,8 +161,21 @@ mod tests {
             ("  owner/repo  ", "owner", "repo"),
             ("https://github.com/owner/repo/", "owner", "repo"),
             ("https://github.com/owner/repo.git", "owner", "repo"),
-            ("https://github.com/octocat/Hello-World", "octocat", "Hello-World"),
-            ("git@github.com:octo_cat/Hello.World.git", "octo_cat", "Hello.World"),
+            (
+                "https://github.com/octocat/Hello-World",
+                "octocat",
+                "Hello-World",
+            ),
+            (
+                "git@github.com:octo_cat/Hello.World.git",
+                "octo_cat",
+                "Hello.World",
+            ),
+            ("github.com/owner/repo", "owner", "repo"),
+            ("GitHub.com/owner/repo", "owner", "repo"),
+            ("https://GitHub.com/owner/repo", "owner", "repo"),
+            ("HTTPS://GITHUB.COM/owner/repo.git", "owner", "repo"),
+            ("github.com/octocat/Hello-World", "octocat", "Hello-World"),
         ];
         for (input, owner, name) in cases {
             let r = parse_repo_input(input)
