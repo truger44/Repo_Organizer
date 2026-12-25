@@ -3,16 +3,18 @@
   import AddRepoDialog from "../components/AddRepoDialog.svelte";
   import BookmarkBar from "../components/BookmarkBar.svelte";
   import CategoryTree from "../components/CategoryTree.svelte";
+  import ConfirmDeleteDialog from "../components/ConfirmDeleteDialog.svelte";
   import MoveRepoDialog from "../components/MoveRepoDialog.svelte";
   import ReadmePane from "../components/ReadmePane.svelte";
   import RepoList from "../components/RepoList.svelte";
   import SearchField from "../components/SearchField.svelte";
   import SettingsPane from "../components/SettingsPane.svelte";
-  import { app, loadApp } from "$lib/stores.svelte";
+  import { app, enterSelectMode, exitSelectMode, loadApp } from "$lib/stores.svelte";
 
   let settingsOpen = $state(false);
   let addOpen = $state(false);
   let moveRepoId = $state<string | null>(null);
+  let deleteOpen = $state(false);
 
   onMount(() => {
     void loadApp();
@@ -23,6 +25,34 @@
   <header>
     <span class="title">RepoOrganizer</span>
     <div class="header-actions">
+      {#if app.selectMode}
+        <button
+          type="button"
+          onclick={() => {
+            exitSelectMode();
+            deleteOpen = false;
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="gear"
+          disabled={app.selectedIds.length === 0}
+          onclick={() => (deleteOpen = true)}
+        >
+          Remove
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="gear"
+          aria-label="Remove repositories"
+          onclick={enterSelectMode}
+        >
+          🗑
+        </button>
+      {/if}
       <button type="button" class="gear" aria-label="Add repository" onclick={() => (addOpen = true)}>
         +
       </button>
@@ -72,6 +102,7 @@
 <SettingsPane bind:open={settingsOpen} />
 <AddRepoDialog bind:open={addOpen} />
 <MoveRepoDialog bind:repoId={moveRepoId} />
+<ConfirmDeleteDialog bind:open={deleteOpen} />
 
 <style>
   .app {

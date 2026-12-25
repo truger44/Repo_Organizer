@@ -505,6 +505,15 @@ pub async fn update_repository_location(
     get_repository(pool, id).await
 }
 
+/// Returns whether a row was deleted.
+pub async fn delete_repository(pool: &SqlitePool, id: &str) -> Result<bool, AppError> {
+    let res = sqlx::query("DELETE FROM repositories WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,5 +908,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn delete_repository_removes_row() {
+        let pool = init_in_memory().await;
+        let repo = insert_repository(
+            &pool,
+            None,
+            "Bye",
+            "o",
+            "https://github.com/o/Bye.git",
+            "C:\\ws\\Bye",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(delete_repository(&pool, &repo.id).await.unwrap());
+        let err = get_repository(&pool, &repo.id).await.unwrap_err();
+        assert_eq!(err.code, "NOT_FOUND");
+    }
+
+    #[tokio::test]
+    async fn delete_repository_missing_id() {
+        let pool = init_in_memory().await;
+        assert!(!delete_repository(&pool, "nope").await.unwrap());
     }
 }

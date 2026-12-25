@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 pub struct AppError {
     pub message: String,
     pub code: String,
+    /// Ids already completed in a bulk op before this error (e.g. Recycle Bin abort).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub succeeded: Vec<String>,
 }
 
 impl std::fmt::Display for AppError {
@@ -18,7 +21,13 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
+            succeeded: Vec::new(),
         }
+    }
+
+    pub fn with_succeeded(mut self, succeeded: Vec<String>) -> Self {
+        self.succeeded = succeeded;
+        self
     }
 }
 
@@ -44,5 +53,13 @@ mod tests {
         let v = serde_json::to_value(&err).unwrap();
         assert_eq!(v["message"], "nope");
         assert_eq!(v["code"], "NOT_FOUND");
+        assert!(v.get("succeeded").is_none());
+    }
+
+    #[test]
+    fn app_error_serializes_succeeded_when_set() {
+        let err = AppError::new("TRASH", "denied").with_succeeded(vec!["a".into()]);
+        let v = serde_json::to_value(&err).unwrap();
+        assert_eq!(v["succeeded"], serde_json::json!(["a"]));
     }
 }

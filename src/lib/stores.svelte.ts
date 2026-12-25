@@ -1,11 +1,13 @@
 import {
   checkGit,
+  deleteFromDisk,
   getSettings,
   listCategories,
   listRepositories,
   moveRepository,
   openTerminal,
   readReadme,
+  removeFromLibrary,
   setBookmarked,
   setPreferredTerminal,
   setWorkspaceRoot,
@@ -30,6 +32,9 @@ export const app = $state({
   readmeLoading: false,
   terminalError: null as string | null,
   moveError: null as string | null,
+  selectMode: false,
+  selectedIds: [] as string[],
+  deleteError: null as string | null,
 });
 
 function messageOf(e: unknown): string {
@@ -170,6 +175,77 @@ export async function moveRepoToCategory(
     return updated;
   } catch (e) {
     app.moveError = messageOf(e);
+    throw e;
+  }
+}
+
+export function enterSelectMode(): void {
+  app.selectMode = true;
+  app.selectedIds = [];
+  app.deleteError = null;
+}
+
+export function exitSelectMode(): void {
+  app.selectMode = false;
+  app.selectedIds = [];
+  app.deleteError = null;
+}
+
+export function toggleRepoSelected(id: string): void {
+  if (app.selectedIds.includes(id)) {
+    app.selectedIds = app.selectedIds.filter((x) => x !== id);
+  } else {
+    app.selectedIds = [...app.selectedIds, id];
+  }
+}
+
+function succeededOf(e: unknown): string[] {
+  if (e && typeof e === "object" && "succeeded" in e) {
+    const ids = (e as { succeeded: unknown }).succeeded;
+    if (Array.isArray(ids)) return ids.filter((x): x is string => typeof x === "string");
+  }
+  return [];
+}
+
+function dropDeleted(ids: string[]): void {
+  const gone = new Set(ids);
+  app.repositories = app.repositories.filter((r) => !gone.has(r.id));
+  app.selectedIds = app.selectedIds.filter((id) => !gone.has(id));
+  if (app.selectedRepoId && gone.has(app.selectedRepoId)) {
+    app.selectedRepoId = null;
+    app.readme = null;
+    app.readmeLoading = false;
+  }
+}
+
+async function afterBulkDelete(ids: string[]): Promise<void> {
+  dropDeleted(ids);
+  await loadRepositories().catch(() => {
+    /* list refresh is best-effort after local drop */
+  });
+}
+
+export async function removeReposFromLibrary(ids: string[]): Promise<string[]> {
+  app.deleteError = null;
+  const succeeded = await removeFromLibrary(ids);
+  await afterBulkDelete(succeeded);
+  exitSelectMode();
+  return succeeded;
+}
+
+export async function deleteReposFromDisk(ids: string[]): Promise<string[]> {
+  app.deleteError = null;
+  try {
+    const succeeded = await deleteFromDisk(ids);
+    await afterBulkDelete(succeeded);
+    exitSelectMode();
+    return succeeded;
+  } catch (e) {
+    const succeeded = succeededOf(e);
+    if (succeeded.length) {
+      await afterBulkDelete(succeeded);
+    }
+    app.deleteError = messageOf(e);
     throw e;
   }
 }

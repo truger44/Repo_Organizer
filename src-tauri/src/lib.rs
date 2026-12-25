@@ -6,6 +6,7 @@ mod github;
 mod models;
 mod paths;
 mod terminal;
+mod trash_ops;
 
 use tauri::Manager;
 
@@ -43,6 +44,8 @@ pub fn run() {
             commands::record_opened,
             commands::set_bookmarked,
             commands::move_repository,
+            commands::remove_from_library,
+            commands::delete_from_disk,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

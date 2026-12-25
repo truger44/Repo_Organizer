@@ -89,3 +89,11 @@ export function moveRepository(
 ): Promise<Repository> {
   return invoke("move_repository", { id, categoryId });
 }
+
+export function removeFromLibrary(ids: string[]): Promise<string[]> {
+  return invoke("remove_from_library", { ids });
+}
+
+export function deleteFromDisk(ids: string[]): Promise<string[]> {
+  return invoke("delete_from_disk", { ids });
+}

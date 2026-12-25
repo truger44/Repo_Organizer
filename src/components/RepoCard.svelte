@@ -1,6 +1,6 @@
 <script lang="ts">
   import { categoryPath } from "$lib/filterRepos";
-  import { app, REPO_DRAG_MIME, setRepoBookmarked } from "$lib/stores.svelte";
+  import { app, REPO_DRAG_MIME, setRepoBookmarked, toggleRepoSelected } from "$lib/stores.svelte";
   import type { Repository } from "$lib/types";
 
   let {
@@ -14,6 +14,8 @@
     ondblclick: () => void;
     onrequestmove: () => void;
   } = $props();
+
+  const checked = $derived(app.selectedIds.includes(repo.id));
 
   const path = $derived(categoryPath(app.categories, repo.category_id));
   const when = $derived(formatDate(repo.last_modified ?? repo.date_added));
@@ -44,6 +46,10 @@
   }
 
   function onDragStart(e: DragEvent) {
+    if (app.selectMode) {
+      e.preventDefault();
+      return;
+    }
     const dt = e.dataTransfer;
     if (!dt) return;
     dt.effectAllowed = "move";
@@ -56,15 +62,45 @@
     e.stopPropagation();
     onrequestmove();
   }
+
+  function onCheck(e: Event) {
+    e.stopPropagation();
+    toggleRepoSelected(repo.id);
+  }
+
+  function onCardClick() {
+    if (app.selectMode) {
+      toggleRepoSelected(repo.id);
+      return;
+    }
+    onclick();
+  }
+
+  function onCardDblClick() {
+    if (app.selectMode) return;
+    ondblclick();
+  }
 </script>
 
 <div
-  class={["card", { selected: app.selectedRepoId === repo.id, missing: !repo.path_exists }]}
+  class={[
+    "card",
+    {
+      selected: !app.selectMode && app.selectedRepoId === repo.id,
+      checked: app.selectMode && checked,
+      missing: !repo.path_exists,
+    },
+  ]}
   role="group"
-  draggable="true"
+  draggable={!app.selectMode}
   ondragstart={onDragStart}
   oncontextmenu={openMoveMenu}
 >
+  {#if app.selectMode}
+    <label class="pick">
+      <input type="checkbox" checked={checked} onchange={onCheck} onclick={(e) => e.stopPropagation()} />
+    </label>
+  {/if}
   <button
     type="button"
     class={["star", { pending }]}
@@ -77,7 +113,14 @@
   >
     {repo.is_bookmarked ? "★" : "☆"}
   </button>
-  <button type="button" class="body" {onclick} {ondblclick} draggable="true" ondragstart={onDragStart}>
+  <button
+    type="button"
+    class="body"
+    onclick={onCardClick}
+    ondblclick={onCardDblClick}
+    draggable={!app.selectMode}
+    ondragstart={onDragStart}
+  >
     <span class="name">{repo.name}</span>
     <span class="meta">{path}</span>
     <span class="meta">{when}</span>
@@ -97,9 +140,16 @@
     background: var(--bg-hover);
   }
 
-  .card.selected {
+  .card.selected,
+  .card.checked {
     background: var(--bg-hover);
     box-shadow: inset 2px 0 0 var(--accent);
+  }
+
+  .pick {
+    display: flex;
+    align-items: center;
+    padding: 0 0.15rem 0 0.55rem;
   }
 
   .card.missing .name {

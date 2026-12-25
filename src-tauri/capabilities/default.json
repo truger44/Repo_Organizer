@@ -24,6 +24,8 @@
     "allow-open-terminal",
     "allow-record-opened",
     "allow-set-bookmarked",
-    "allow-move-repository"
+    "allow-move-repository",
+    "allow-remove-from-library",
+    "allow-delete-from-disk"
   ]
 }
