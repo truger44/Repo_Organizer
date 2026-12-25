@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
-  import { applyPreferredTerminal, applyWorkspaceRoot, app, loadApp } from "$lib/stores.svelte";
+  import { applyPreferredTerminal, app, chooseWorkspaceFolder, loadApp } from "$lib/stores.svelte";
 
   let { open: paneOpen = $bindable(false) }: { open?: boolean } = $props();
 
@@ -37,11 +36,9 @@
   }
 
   async function chooseFolder() {
-    const selected = await open({ directory: true, multiple: false });
-    if (typeof selected !== "string" || selected === "") return;
     loading = true;
     try {
-      await applyWorkspaceRoot(selected);
+      await chooseWorkspaceFolder();
       errorMsg = null;
     } catch (e) {
       errorMsg = messageOf(e);

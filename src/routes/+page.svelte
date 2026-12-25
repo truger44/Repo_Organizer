@@ -11,12 +11,15 @@
   import SettingsPane from "../components/SettingsPane.svelte";
   import {
     app,
+    chooseWorkspaceFolder,
     closeRepoContextMenu,
     enterSelectMode,
     exitSelectMode,
     loadApp,
     openRepoTerminal,
   } from "$lib/stores.svelte";
+
+  const hasWorkspace = $derived(Boolean(app.settings?.workspace_root));
 
   let settingsOpen = $state(false);
   let addOpen = $state(false);
@@ -72,6 +75,10 @@
 
     if (mod && e.key.toLowerCase() === "n") {
       e.preventDefault();
+      if (!hasWorkspace) {
+        settingsOpen = true;
+        return;
+      }
       addOpen = true;
       return;
     }
@@ -133,7 +140,17 @@
           🗑
         </button>
       {/if}
-      <button type="button" class="gear" aria-label="Add repository" onclick={() => (addOpen = true)}>
+      <button
+        type="button"
+        class="gear"
+        aria-label="Add repository"
+        title={hasWorkspace ? "Add repository" : "Choose a workspace folder first"}
+        disabled={!hasWorkspace}
+        onclick={() => {
+          if (!hasWorkspace) return;
+          addOpen = true;
+        }}
+      >
         +
       </button>
       <button
@@ -152,6 +169,13 @@
   {#if app.git && !app.git.present}
     <div class="banner" role="alert">
       Git not found. Install Git for Windows and restart.
+    </div>
+  {/if}
+
+  {#if app.settings && !app.settings.workspace_root}
+    <div class="banner workspace" role="status">
+      Choose a workspace folder before adding repositories.
+      <button type="button" onclick={() => void chooseWorkspaceFolder()}>Choose folder</button>
     </div>
   {/if}
 
@@ -219,6 +243,15 @@
     background: #3b1515;
     color: var(--danger);
     padding: 0.5rem 0.9rem;
+  }
+
+  .banner.workspace {
+    background: #1b2433;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
   }
 
   .body {

@@ -1,3 +1,4 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   checkGit,
   deleteFromDisk,
@@ -11,6 +12,7 @@ import {
   openRemote,
   openTerminal,
   readReadme,
+  refreshPathExistence,
   removeFromLibrary,
   setBookmarked,
   setPreferredTerminal,
@@ -83,6 +85,7 @@ const gitStatusInflight = new Set<string>();
 
 export async function loadGitStatus(id: string): Promise<void> {
   if (gitStatusInflight.has(id)) return;
+  if (Object.hasOwn(app.gitStatuses, id)) return;
   gitStatusInflight.add(id);
   try {
     app.gitStatuses[id] = await gitStatus(id);
@@ -91,6 +94,10 @@ export async function loadGitStatus(id: string): Promise<void> {
   } finally {
     gitStatusInflight.delete(id);
   }
+}
+
+export async function loadPathExistence(): Promise<void> {
+  app.repositories = await refreshPathExistence();
 }
 
 export async function loadApp(): Promise<void> {
@@ -107,6 +114,9 @@ export async function loadApp(): Promise<void> {
     /* repo list is optional until the pane is used */
   });
   await Promise.all([settingsP, gitP, catsP, reposP]);
+  await loadPathExistence().catch(() => {
+    /* path_exists batch refresh is best-effort */
+  });
 }
 
 export async function selectRepository(id: string): Promise<void> {
@@ -134,6 +144,13 @@ export async function applyWorkspaceRoot(path: string): Promise<Settings> {
   const next = await setWorkspaceRoot(path);
   app.settings = next;
   return next;
+}
+
+/** Folder picker; no-op if the user cancels. */
+export async function chooseWorkspaceFolder(): Promise<Settings | null> {
+  const selected = await open({ directory: true, multiple: false });
+  if (typeof selected !== "string" || selected === "") return null;
+  return applyWorkspaceRoot(selected);
 }
 
 export async function applyPreferredTerminal(cmd: string): Promise<Settings> {

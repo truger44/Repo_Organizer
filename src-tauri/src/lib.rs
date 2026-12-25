@@ -39,6 +39,7 @@ pub fn run() {
             commands::add_repository,
             commands::cancel_clone,
             commands::list_repositories,
+            commands::refresh_path_existence,
             commands::read_readme,
             commands::open_terminal,
             commands::git_status,

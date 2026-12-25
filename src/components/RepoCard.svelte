@@ -9,6 +9,7 @@
     openRepoFileManager,
     openRepoRemote,
     openRepoTerminal,
+    removeReposFromLibrary,
     REPO_DRAG_MIME,
     setRepoBookmarked,
     toggleRepoSelected,
@@ -154,12 +155,24 @@
     <span class="name-row">
       <span class="name">{repo.name}</span>
       {#if badge}
-        <span class={["badge", badge]}>{badge}</span>
+        <span class={["badge", badge]}>{badge === "missing" ? "Missing on disk" : badge}</span>
       {/if}
     </span>
     <span class="meta">{path}</span>
     <span class="meta">{when}</span>
   </button>
+  {#if !repo.path_exists}
+    <button
+      type="button"
+      class="remove-missing"
+      onclick={(e) => {
+        e.stopPropagation();
+        void removeReposFromLibrary([repo.id]);
+      }}
+    >
+      Remove from library
+    </button>
+  {/if}
 </div>
 
 {#if menu}
@@ -200,6 +213,13 @@
       Open remote
     </button>
     <button type="button" role="menuitem" onclick={() => runMenu(onrequestmove)}>Move to category…</button>
+    <button
+      type="button"
+      role="menuitem"
+      onclick={() => runMenu(() => void removeReposFromLibrary([repo.id]))}
+    >
+      Remove from library
+    </button>
   </div>
 {/if}
 
@@ -358,5 +378,20 @@
   .meta {
     color: var(--muted);
     font-size: 0.8rem;
+  }
+
+  .remove-missing {
+    align-self: center;
+    margin: 0 0.55rem 0 0;
+    padding: 0.15em 0.45em;
+    font-size: 0.78rem;
+    color: var(--danger);
+    border: 1px solid var(--danger);
+    background: transparent;
+    white-space: nowrap;
+  }
+
+  .remove-missing:hover {
+    background: #3b1515;
   }
 </style>

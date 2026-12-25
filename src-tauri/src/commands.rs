@@ -532,6 +532,25 @@ pub async fn list_repositories(pool: State<'_, SqlitePool>) -> Result<Vec<Reposi
     db::list_repositories(&pool).await
 }
 
+/// Probe `fs::exists` for every repository in one command and persist `path_exists`.
+pub async fn refresh_path_existence_inner(pool: &SqlitePool) -> Result<Vec<Repository>, AppError> {
+    let repos = db::list_repositories(pool).await?;
+    for repo in &repos {
+        let exists = std::fs::exists(Path::new(&repo.local_path)).unwrap_or(false);
+        if exists != repo.path_exists {
+            db::set_path_exists(pool, &repo.id, exists).await?;
+        }
+    }
+    db::list_repositories(pool).await
+}
+
+#[tauri::command]
+pub async fn refresh_path_existence(
+    pool: State<'_, SqlitePool>,
+) -> Result<Vec<Repository>, AppError> {
+    refresh_path_existence_inner(&pool).await
+}
+
 pub async fn read_readme_inner(pool: &SqlitePool, id: &str) -> Result<Option<String>, AppError> {
     let repo = db::get_repository(pool, id).await?;
     let dir = PathBuf::from(&repo.local_path);
@@ -1145,6 +1164,52 @@ mod tests {
         .unwrap();
         let st = git_status_inner(&pool, &repo.id).await.unwrap();
         assert_eq!(st, GitStatus::Unknown);
+    }
+
+    #[tokio::test]
+    async fn refresh_path_existence_marks_missing_and_restores() {
+        let pool = db::init_in_memory().await;
+        let dir = unique_temp_dir("repoorganizer-refresh-path");
+        let present = db::insert_repository(
+            &pool,
+            None,
+            "Present",
+            "o",
+            "https://github.com/o/Present.git",
+            dir.to_str().unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+        let missing = db::insert_repository(
+            &pool,
+            None,
+            "Missing",
+            "o",
+            "https://github.com/o/Missing.git",
+            "C:\\this-repoorganizer-path-should-not-exist\\Missing",
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(present.path_exists);
+        assert!(missing.path_exists);
+        db::set_path_exists(&pool, &present.id, false)
+            .await
+            .unwrap();
+
+        let list = refresh_path_existence_inner(&pool).await.unwrap();
+        let present_again = list.iter().find(|r| r.id == present.id).unwrap();
+        let missing_again = list.iter().find(|r| r.id == missing.id).unwrap();
+        assert!(present_again.path_exists);
+        assert!(!missing_again.path_exists);
+    }
+
+    #[tokio::test]
+    async fn refresh_path_existence_empty_library() {
+        let pool = db::init_in_memory().await;
+        let list = refresh_path_existence_inner(&pool).await.unwrap();
+        assert!(list.is_empty());
     }
 
     #[test]

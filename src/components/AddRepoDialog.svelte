@@ -58,6 +58,10 @@
 
   async function clone() {
     if (cloning) return;
+    if (!app.settings?.workspace_root) {
+      errorMsg = "Choose a workspace folder before adding repositories.";
+      return;
+    }
     const input = url.trim();
     if (!input) return;
     errorMsg = null;

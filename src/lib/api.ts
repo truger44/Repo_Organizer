@@ -67,6 +67,10 @@ export function listRepositories(): Promise<Repository[]> {
   return invoke("list_repositories");
 }
 
+export function refreshPathExistence(): Promise<Repository[]> {
+  return invoke("refresh_path_existence");
+}
+
 export function readReadme(id: string): Promise<string | null> {
   return invoke("read_readme", { id });
 }

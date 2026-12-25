@@ -17,6 +17,7 @@ fn main() {
             "add_repository",
             "cancel_clone",
             "list_repositories",
+            "refresh_path_existence",
             "read_readme",
             "open_terminal",
             "git_status",

@@ -156,7 +156,9 @@
 
   {#if filtered.length === 0}
     <p class="empty">
-      {#if app.repositories.length === 0}
+      {#if !app.settings?.workspace_root}
+        Choose a workspace folder before adding repositories.
+      {:else if app.repositories.length === 0}
         No repositories yet. Add one with +.
       {:else}
         No repositories match this search.
