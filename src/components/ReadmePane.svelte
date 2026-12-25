@@ -5,29 +5,10 @@
 
   const html = $derived(app.readme ? sanitize(app.readme) : "");
   const selected = $derived(app.repositories.find((r) => r.id === app.selectedRepoId) ?? null);
-  let termError = $state<string | null>(null);
-
-  $effect(() => {
-    app.selectedRepoId;
-    termError = null;
-  });
-
-  function messageOf(e: unknown): string {
-    if (e && typeof e === "object" && "message" in e) {
-      const msg = (e as { message: unknown }).message;
-      if (typeof msg === "string") return msg;
-    }
-    return String(e);
-  }
 
   async function openTerm() {
     if (!selected) return;
-    termError = null;
-    try {
-      await openRepoTerminal(selected.id);
-    } catch (e) {
-      termError = messageOf(e);
-    }
+    await openRepoTerminal(selected.id);
   }
 
   function sanitize(md: string): string {
@@ -51,8 +32,8 @@
         Open Terminal
       </button>
     </div>
-    {#if termError}
-      <p class="warn">{termError}</p>
+    {#if app.terminalError}
+      <p class="warn">{app.terminalError}</p>
     {/if}
   {/if}
   {#if !app.selectedRepoId}

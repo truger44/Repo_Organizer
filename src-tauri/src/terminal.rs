@@ -4,16 +4,59 @@ use crate::error::AppError;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
 const DETACHED_PROCESS: u32 = 0x0000_0008;
-#[cfg(windows)]
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+/// How to CreateProcess the terminal. `DETACHED_PROCESS` and `CREATE_NEW_CONSOLE` are exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnKind {
+    /// GUI host such as `wt.exe`.
+    GuiDetached,
+    /// Console host (`powershell.exe`, `cmd.exe`, unknown preferred).
+    NewConsole,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub program: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
+    pub kind: SpawnKind,
+}
+
+pub fn spawn_kind_for_program(program: &str) -> SpawnKind {
+    let name = std::path::Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program);
+    let stem = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    if stem.eq_ignore_ascii_case("wt") {
+        SpawnKind::GuiDetached
+    } else {
+        SpawnKind::NewConsole
+    }
+}
+
+pub fn creation_flags(kind: SpawnKind) -> u32 {
+    match kind {
+        SpawnKind::GuiDetached => DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+        SpawnKind::NewConsole => CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP,
+    }
+}
+
+fn spec(program: impl Into<String>, args: Vec<String>, path: &str) -> LaunchSpec {
+    let program = program.into();
+    let kind = spawn_kind_for_program(&program);
+    LaunchSpec {
+        program,
+        args,
+        cwd: Some(path.to_string()),
+        kind,
+    }
 }
 
 /// Split on ASCII whitespace only; no quotes or shell expansion.
@@ -23,32 +66,28 @@ pub fn split_command_line(cmd: &str) -> Vec<String> {
 
 fn powershell_spec(path: &str) -> LaunchSpec {
     let quoted = path.replace('\'', "''");
-    LaunchSpec {
-        program: "powershell.exe".into(),
-        args: vec![
+    spec(
+        "powershell.exe",
+        vec![
             "-NoExit".into(),
             "-Command".into(),
             format!("Set-Location -LiteralPath '{quoted}'"),
         ],
-        cwd: Some(path.to_string()),
-    }
+        path,
+    )
 }
 
 fn cmd_spec(path: &str) -> LaunchSpec {
     let escaped = path.replace('"', "\"\"");
-    LaunchSpec {
-        program: "cmd.exe".into(),
-        args: vec!["/K".into(), format!("cd /d \"{escaped}\"")],
-        cwd: Some(path.to_string()),
-    }
+    spec(
+        "cmd.exe",
+        vec!["/K".into(), format!("cd /d \"{escaped}\"")],
+        path,
+    )
 }
 
 fn wt_spec(path: &str) -> LaunchSpec {
-    LaunchSpec {
-        program: "wt.exe".into(),
-        args: vec!["-d".into(), path.to_string()],
-        cwd: Some(path.to_string()),
-    }
+    spec("wt.exe", vec!["-d".into(), path.to_string()], path)
 }
 
 fn parse_preferred(cmd: &str, path: &str) -> Result<LaunchSpec, AppError> {
@@ -74,11 +113,7 @@ fn parse_preferred(cmd: &str, path: &str) -> Result<LaunchSpec, AppError> {
             "preferred_terminal has no program",
         ));
     }
-    Ok(LaunchSpec {
-        program,
-        args: tokens,
-        cwd: Some(path.to_string()),
-    })
+    Ok(spec(program, tokens, path))
 }
 
 fn lookup_any(on_path: &impl Fn(&str) -> bool, names: &[&str]) -> bool {
@@ -136,10 +171,17 @@ pub fn spawn_detached(spec: &LaunchSpec) -> Result<(), AppError> {
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
     }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    match spec.kind {
+        SpawnKind::GuiDetached => {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        }
+        SpawnKind::NewConsole => {
+            // Leave stdio inherited so CREATE_NEW_CONSOLE can attach a visible console.
+        }
+    }
+    cmd.creation_flags(creation_flags(spec.kind));
     cmd.spawn()?;
     Ok(())
 }
@@ -168,12 +210,20 @@ mod tests {
         assert_eq!(spec.program, "wt.exe");
         assert_eq!(spec.args, vec!["-d", PATH]);
         assert_eq!(spec.cwd.as_deref(), Some(PATH));
+        assert_eq!(spec.kind, SpawnKind::GuiDetached);
+        let flags = creation_flags(spec.kind);
+        assert_eq!(flags, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        assert_eq!(flags & CREATE_NEW_CONSOLE, 0);
     }
 
     #[test]
     fn falls_back_to_powershell_when_wt_absent() {
         let spec = select_launch("", PATH, lookup(&["powershell.exe"])).unwrap();
         assert_eq!(spec.program, "powershell.exe");
+        assert_eq!(spec.kind, SpawnKind::NewConsole);
+        let flags = creation_flags(spec.kind);
+        assert_eq!(flags, CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP);
+        assert_eq!(flags & DETACHED_PROCESS, 0);
         assert_eq!(spec.args[0], "-NoExit");
         assert_eq!(spec.args[1], "-Command");
         assert!(
@@ -188,6 +238,11 @@ mod tests {
     fn falls_back_to_cmd_when_wt_and_powershell_absent() {
         let spec = select_launch("", PATH, lookup(&[])).unwrap();
         assert_eq!(spec.program, "cmd.exe");
+        assert_eq!(spec.kind, SpawnKind::NewConsole);
+        assert_eq!(
+            creation_flags(spec.kind),
+            CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
+        );
         assert_eq!(spec.args[0], "/K");
         assert!(spec.args[1].contains("cd /d"), "{}", spec.args[1]);
         assert!(spec.args[1].contains(PATH), "{}", spec.args[1]);
@@ -199,6 +254,7 @@ mod tests {
         assert_eq!(spec.program, "wt.exe");
         assert_eq!(spec.args, vec!["-d", PATH]);
         assert_eq!(spec.cwd.as_deref(), Some(PATH));
+        assert_eq!(spec.kind, SpawnKind::GuiDetached);
     }
 
     #[test]
@@ -213,6 +269,25 @@ mod tests {
         let spec = select_launch("custom-term {path}", PATH, lookup(&["wt"])).unwrap();
         assert_eq!(spec.program, "custom-term");
         assert_eq!(spec.args, vec![PATH]);
+        assert_eq!(spec.kind, SpawnKind::NewConsole);
+        assert_eq!(
+            creation_flags(spec.kind) & DETACHED_PROCESS,
+            0,
+            "console hosts must not use DETACHED_PROCESS"
+        );
+    }
+
+    #[test]
+    fn spawn_kind_wt_is_gui_even_with_path() {
+        assert_eq!(
+            spawn_kind_for_program(r"C:\Program Files\WindowsApps\wt.exe"),
+            SpawnKind::GuiDetached
+        );
+        assert_eq!(
+            spawn_kind_for_program("powershell.exe"),
+            SpawnKind::NewConsole
+        );
+        assert_eq!(spawn_kind_for_program("cmd"), SpawnKind::NewConsole);
     }
 
     #[test]

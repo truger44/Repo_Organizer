@@ -24,7 +24,16 @@ export const app = $state({
   searchQuery: "",
   readme: null as string | null,
   readmeLoading: false,
+  terminalError: null as string | null,
 });
+
+function messageOf(e: unknown): string {
+  if (e && typeof e === "object" && "message" in e) {
+    const msg = (e as { message: unknown }).message;
+    if (typeof msg === "string") return msg;
+  }
+  return String(e);
+}
 
 let readmeSeq = 0;
 
@@ -62,6 +71,7 @@ export async function loadApp(): Promise<void> {
 
 export async function selectRepository(id: string): Promise<void> {
   app.selectedRepoId = id;
+  app.terminalError = null;
   const seq = ++readmeSeq;
   app.readmeLoading = true;
   app.readme = null;
@@ -93,8 +103,13 @@ export async function applyPreferredTerminal(cmd: string): Promise<Settings> {
 }
 
 export async function openRepoTerminal(id: string): Promise<void> {
-  await openTerminal(id);
-  await loadRepositories().catch(() => {
-    /* last_opened refresh is best-effort */
-  });
+  app.terminalError = null;
+  try {
+    await openTerminal(id);
+    await loadRepositories().catch(() => {
+      /* last_opened refresh is best-effort */
+    });
+  } catch (e) {
+    app.terminalError = messageOf(e);
+  }
 }

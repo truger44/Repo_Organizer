@@ -140,9 +140,7 @@
           onclick={() => void selectRepository(row.repo.id)}
           ondblclick={() => {
             if (!row.repo.path_exists) return;
-            void openRepoTerminal(row.repo.id).catch(() => {
-              /* Readme toolbar shows launch errors after selection */
-            });
+            void openRepoTerminal(row.repo.id);
           }}
         />
       </div>
